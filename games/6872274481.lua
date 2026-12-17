@@ -1,4 +1,7 @@
 --This watermark is used to delete the file if its cached, remove it to make the file persist after vape updates.
+
+print("if u see this then its sucess")
+
 local runDepth, runCount = 0, 0
 local run = function(func)
 	if runDepth == 0 then
