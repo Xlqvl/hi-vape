@@ -25993,59 +25993,99 @@ run(function()
 		end
 	end)
 end)
--- 1. UI項目（既存スタイルに合わせて追加）
-local DirectionMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
-	Name = 'Placement Mode',
-	List = { 'Look Direction', 'Block Face Snap' },
-	Default = 'Block Face Snap',
-	Function = function(val) end,
-})
+run(function()
+	local Players = game:GetService('Players')
+	local Workspace = game:GetService('Workspace')
+	local localPlayer = Players.LocalPlayer
 
-local StickToBlock = AutoPlaceHorizontalGumdrop:CreateToggle({
-	Name = 'Stick To Block',
-	Default = true,
-	Function = function(callback) end,
-})
-
--- 2. 向いている方向 + ブロック面スナップの計算
-local function getGumdropTarget(rootPart: BasePart, camera: Camera, gridSize: number)
-	local origin = rootPart.Position
-	local lookDir = camera.CFrame.LookVector
-	local flatLook = Vector3.new(lookDir.X, 0, lookDir.Z)
-	if flatLook.Magnitude < 1e-4 then
-		flatLook = Vector3.new(rootPart.CFrame.LookVector.X, 0, rootPart.CFrame.LookVector.Z).Unit
-	else
-		flatLook = flatLook.Unit
+	local function getRootAndCamera()
+		local char = localPlayer and localPlayer.Character
+		local root = char and char:FindFirstChild('HumanoidRootPart')
+		local cam = Workspace.CurrentCamera
+		return char, root, cam
 	end
 
-	local rayParams = RaycastParams.new()
-	rayParams.FilterType = Enum.RaycastFilterType.Exclude
-	rayParams.FilterDescendantsInstances = { rootPart.Parent }
+	local function getFlatLook(root: BasePart, cam: Camera?)
+		if cam then
+			local v = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
+			if v.Magnitude > 1e-4 then
+				return v.Unit
+			end
+		end
+		local r = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+		return r.Magnitude > 1e-4 and r.Unit or Vector3.new(0, 0, -1)
+	end
 
-	-- 自分が向いている方向へレイを飛ばしてブロック面を探す
-	local result = workspace:Raycast(origin + Vector3.new(0, 0.5, 0), flatLook * 8, rayParams)
+	local GumdropPlacement = (type(CreateModule) == 'function' and CreateModule({
+		Name = 'GumdropDirection',
+		Tooltip = 'Place gumdrop toward look direction / snap to block face',
+		Function = function(callback)
+			if not callback then
+				return
+			end
+		end,
+	})) or AutoPlaceHorizontalGumdrop
 
-	if result and StickToBlock.Enabled then
-		local normal = result.Normal
-		-- 2枚目のようにブロック側面へ密着させるオフセット
-		local snappedPos = Vector3.new(
-			math.round(result.Position.X / gridSize) * gridSize,
-			math.round(result.Position.Y / gridSize) * gridSize,
-			math.round(result.Position.Z / gridSize) * gridSize
-		)
-		local placePos = result.Position + normal * (gridSize * 0.45)
-		if DirectionMode.Value == 'Block Face Snap' then
-			placePos = snappedPos + normal * (gridSize * 0.65)
+	if not GumdropPlacement then
+		return
+	end
+
+	local placementMode = 'Block Face Snap'
+	local stickToBlock = true
+	local snapDistance = 8
+	local gridSize = 3
+
+	if GumdropPlacement.CreateDropdown then
+		GumdropPlacement:CreateDropdown({
+			Name = 'Direction Mode',
+			List = { 'Look Direction', 'Block Face Snap' },
+			Default = 'Block Face Snap',
+			Function = function(val)
+				placementMode = val
+			end,
+		})
+	end
+
+	if GumdropPlacement.CreateToggle then
+		GumdropPlacement:CreateToggle({
+			Name = 'Stick To Block',
+			Default = true,
+			Function = function(callback)
+				stickToBlock = callback
+			end,
+		})
+	end
+
+	-- 呼び出し側（リモート/設置関数）から参照できるようグローバルに公開
+	getgenv().AeroGumdropComputeTarget = function()
+		local char, root, cam = getRootAndCamera()
+		if not root then
+			return nil
 		end
 
-		-- 法線方向へ押し出す向きに合わせる
-		local cframe = CFrame.lookAt(placePos, placePos + normal)
-		return placePos, cframe, result.Instance
-	end
+		local lookDir = getFlatLook(root, cam)
+		local rayParams = RaycastParams.new()
+		rayParams.FilterType = Enum.RaycastFilterType.Exclude
+		rayParams.FilterDescendantsInstances = char and { char } or {}
 
-	-- ブロックに当たらなかった場合は、向いている方向の前方にフォールバック
-	local fallbackPos = origin + flatLook * (gridSize * 1.2)
-	local fallbackCF = CFrame.lookAt(fallbackPos, fallbackPos + flatLook)
-	return fallbackPos, fallbackCF, nil
-end
+		local hit = Workspace:Raycast(root.Position + Vector3.new(0, 0.5, 0), lookDir * snapDistance, rayParams)
+		if hit and stickToBlock then
+			local normal = hit.Normal
+			local snapped = Vector3.new(
+				math.round(hit.Position.X / gridSize) * gridSize,
+				math.round(hit.Position.Y / gridSize) * gridSize,
+				math.round(hit.Position.Z / gridSize) * gridSize
+			)
+			local pos = (placementMode == 'Block Face Snap')
+				and (snapped + normal * (gridSize * 0.6))
+				or (hit.Position + normal * (gridSize * 0.45))
+			local cf = CFrame.lookAt(pos, pos + normal)
+			return pos, cf, hit.Instance, normal
+		end
+
+		local fallbackPos = root.Position + lookDir * (gridSize * 1.2)
+		local fallbackCF = CFrame.lookAt(fallbackPos, fallbackPos + lookDir)
+		return fallbackPos, fallbackCF, nil, lookDir
+	end
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
