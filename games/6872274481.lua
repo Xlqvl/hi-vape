@@ -26831,7 +26831,9 @@ end)
 local function initAutoPlaceHorizontalGumdrop()
 	local cats = vape and vape.Categories
 	local kitCategory = cats and (cats.Kit or cats.Kits or cats.Utility or cats.World)
-	if not kitCategory then return end
+	if not kitCategory then
+		return
+	end
 
 	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
 	local BLOCK_SIZE = 3
@@ -26848,7 +26850,9 @@ local function initAutoPlaceHorizontalGumdrop()
 	local function getHorizontalBasis()
 		local char = entitylib and entitylib.character
 		local root = entitylib and entitylib.isAlive and char and char.RootPart
-		if not root then return nil end
+		if not root then
+			return nil
+		end
 
 		local look = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
 		local flat = Vector3.new(look.X, 0, look.Z)
@@ -26906,7 +26910,9 @@ local function initAutoPlaceHorizontalGumdrop()
 
 	local function equipItem(itemName)
 		local itemData, slot = getItem(itemName)
-		if not itemData then return false, nil end
+		if not itemData then
+			return false, nil
+		end
 		if itemData.tool then
 			pcall(switchItem, itemData.tool, 0.05)
 		elseif type(slot) == 'number' then
@@ -26917,64 +26923,63 @@ local function initAutoPlaceHorizontalGumdrop()
 	end
 
 	local function aimCameraAt(worldPos)
-		if not (AimFaceToggle and AimFaceToggle.Enabled) then return end
+		if not (AimFaceToggle and AimFaceToggle.Enabled) then
+			return
+		end
 		local cam = workspace.CurrentCamera
-		if not cam then return end
-		local oldType = cam.CameraType
+		if not cam then
+			return
+		end
 		pcall(function()
 			cam.CFrame = CFrame.lookAt(cam.CFrame.Position, worldPos)
-		end)
-		task.delay(0.12, function()
-			pcall(function()
-				if cam.CameraType == oldType then
-					-- 必要なら手動視点へ戻す余地を残すため何もしない
-				end
-			end)
 		end)
 	end
 
 	local function placeSupportBlock(gridPos, itemName)
 		local okEquip = equipItem(itemName)
-		if not okEquip then return false end
+		if not okEquip then
+			return false
+		end
 
 		if store and store.blockPlacer and type(store.blockPlacer.placeBlock) == 'function' then
 			local prevType = store.blockPlacer.blockType
 			store.blockPlacer.blockType = itemName
 			local ok, res = pcall(store.blockPlacer.placeBlock, store.blockPlacer, gridPos)
 			store.blockPlacer.blockType = prevType
-			if ok and res ~= false then return true end
+			if ok and res ~= false then
+				return true
+			end
 		end
 
 		if bedwars and type(bedwars.placeBlock) == 'function' then
 			local ok, res = pcall(bedwars.placeBlock, gridPos * BLOCK_SIZE, itemName)
-			if ok and res ~= false then return true end
+			if ok and res ~= false then
+				return true
+			end
 		end
 		return false
 	end
 
 	local function placeGumdropOnSide(supportGrid, outwardNormal)
 		local okEquip, tool = equipItem(GUMDROP_ITEM)
-		if not okEquip then return false end
+		if not okEquip then
+			return false
+		end
 
 		local supportCenter = supportGrid * BLOCK_SIZE
 		local facePoint = supportCenter + (outwardNormal * (BLOCK_SIZE * 0.5))
 		local targetGrid = supportGrid + outwardNormal
 
-		-- 1. 土台ブロックの側面へ照準を合わせる
 		aimCameraAt(facePoint)
 		task.wait(0.05)
 
-		-- 2. 装備中ツールの Activate を試す（手動クリックに近い経路）
 		if tool and type(tool.Activate) == 'function' then
-			local ok = pcall(function()
+			pcall(function()
 				tool:Activate()
 			end)
-			if ok then
-				task.wait(0.04)
-			end
+			task.wait(0.04)
 		end
 
-		-- 3. BlockPlacer へ隣接グリッドを渡すフォールバック
 		if store and store.blockPlacer and type(store.blockPlacer.placeBlock) == 'function' then
 			local prevType = store.blockPlacer.blockType
 			store.blockPlacer.blockType = GUMDROP_ITEM
@@ -26985,7 +26990,6 @@ local function initAutoPlaceHorizontalGumdrop()
 			end
 		end
 
-		-- 4. bedwars.placeBlock フォールバック
 		if bedwars and type(bedwars.placeBlock) == 'function' then
 			local ok, res = pcall(bedwars.placeBlock, facePoint, GUMDROP_ITEM)
 			if ok and res ~= false then
@@ -26998,7 +27002,9 @@ local function initAutoPlaceHorizontalGumdrop()
 
 	local function executeFrontGumdrop()
 		local origin, forward = getHorizontalBasis()
-		if not origin then return end
+		if not origin then
+			return
+		end
 
 		local previousHand = store and store.hand and store.hand.tool
 		local supportBlock = findSupportBlock()
@@ -27021,15 +27027,21 @@ local function initAutoPlaceHorizontalGumdrop()
 		if supportBlock then
 			placeSupportBlock(supportGrid, supportBlock)
 			local delaySec = (PlaceDelay and PlaceDelay.Value) or 0.12
-			if delaySec > 0 then task.wait(delaySec) end
+			if delaySec > 0 then
+				task.wait(delaySec)
+			end
 		else
 			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
 		end
 
 		local outwardNormal = fwdGrid
-		if sideMode == 'Right' then outwardNormal = rightGrid
-		elseif sideMode == 'Left' then outwardNormal = -rightGrid
-		elseif sideMode == 'Back' then outwardNormal = -fwdGrid end
+		if sideMode == 'Right' then
+			outwardNormal = rightGrid
+		elseif sideMode == 'Left' then
+			outwardNormal = -rightGrid
+		elseif sideMode == 'Back' then
+			outwardNormal = -fwdGrid
+		end
 
 		if gumdropItem then
 			placeGumdropOnSide(supportGrid, outwardNormal)
@@ -27045,10 +27057,14 @@ local function initAutoPlaceHorizontalGumdrop()
 	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
 		Name = 'auto place horizontal gumdrop',
 		Function = function(callback)
-			if not callback then return end
+			if not callback then
+				return
+			end
 			local alive = newRun(AutoPlaceHorizontalGumdrop)
 			task.spawn(function()
-				if not alive() then return end
+				if not alive() then
+					return
+				end
 				executeFrontGumdrop()
 				if AutoPlaceHorizontalGumdrop.Enabled then
 					AutoPlaceHorizontalGumdrop:Toggle(false)
@@ -27058,18 +27074,59 @@ local function initAutoPlaceHorizontalGumdrop()
 		Tooltip = 'places a support block and tries to aim/activate gumdrop on its side face',
 	})
 
-	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Gumdrop Side', List = {'Front', 'Right', 'Left', 'Back'}, Default = 'Front'})
-	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Front Distance', Min = 1, Max = 4, Default = 1, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
-	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Height Offset', Min = -2, Max = 2, Default = 0, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
-	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Support Block', List = {'Wool First', 'Hand First'}, Default = 'Wool First'})
-	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0.05, Max = 0.4, Default = 0.12, Decimal = 100, Suffix = 's'})
-	AimFaceToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Aim Face', Default = true, Tooltip = 'aims camera at the support block face before activating'})
-	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Switch Back', Default = true, Tooltip = 'restores your previous held item after placing'})
+	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Gumdrop Side',
+		List = {'Front', 'Right', 'Left', 'Back'},
+		Default = 'Front',
+	})
+	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Front Distance',
+		Min = 1,
+		Max = 4,
+		Default = 1,
+		Suffix = function(v)
+			return v == 1 and 'block' or 'blocks'
+		end,
+	})
+	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Height Offset',
+		Min = -2,
+		Max = 2,
+		Default = 0,
+		Suffix = function(v)
+			return v == 1 and 'block' or 'blocks'
+		end,
+	})
+	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Support Block',
+		List = {'Wool First', 'Hand First'},
+		Default = 'Wool First',
+	})
+	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Place Delay',
+		Min = 0.05,
+		Max = 0.4,
+		Default = 0.12,
+		Decimal = 100,
+		Suffix = 's',
+	})
+	AimFaceToggle = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Aim Face',
+		Default = true,
+		Tooltip = 'aims camera at the support block face before activating',
+	})
+	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Switch Back',
+		Default = true,
+		Tooltip = 'restores your previous held item after placing',
+	})
 end
 
-if type(run) == 'function' then
-	run(initAutoPlaceHorizontalGumdrop)
-else
-	initAutoPlaceHorizontalGumdrop()
-end
+pcall(function()
+	if type(run) == 'function' then
+		run(initAutoPlaceHorizontalGumdrop)
+	else
+		initAutoPlaceHorizontalGumdrop()
+	end
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
