@@ -26335,5 +26335,209 @@ run(function()
 		Tooltip = 'Transparency of your character (1 = completely invisible).'
 	})
 end)
+run(function()
+	local kitCategory = vape.Categories.Kit
+		or vape.Categories.Kits
+		or vape.Categories.Utility
+		or vape.Categories.World
 
+	local AutoPlaceHorizontalGumdrop
+	local GumdropWidth
+	local ForwardOffset
+	local BlockTypeMode
+	local PlaceDelay
+	local AutoSwitchBack
+
+	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
+	local BLOCK_SIZE = 3
+
+	local function getHorizontalBasis()
+		if not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
+			return nil
+		end
+
+		local root = entitylib.character.RootPart
+		local camLook = gameCamera and gameCamera.CFrame.LookVector or root.CFrame.LookVector
+		local flatForward = Vector3.new(camLook.X, 0, camLook.Z)
+		if flatForward.Magnitude < 1e-3 then
+			local rootLook = root.CFrame.LookVector
+			flatForward = Vector3.new(rootLook.X, 0, rootLook.Z)
+		end
+		if flatForward.Magnitude < 1e-3 then
+			flatForward = Vector3.new(0, 0, -1)
+		end
+
+		local forward = flatForward.Unit
+		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
+		return root.Position, forward, right
+	end
+
+	local function snapToGrid(pos)
+		if bedwars.BlockController and bedwars.BlockController.getBlockPosition then
+			return bedwars.BlockController:getBlockPosition(pos) * BLOCK_SIZE
+		end
+		return roundPos(pos)
+	end
+
+	local function findSupportBlock()
+		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' then
+			if store.hand and store.hand.tool and store.hand.tool.Name ~= GUMDROP_ITEM then
+				local meta = bedwars.ItemMeta and bedwars.ItemMeta[store.hand.tool.Name]
+				if meta and meta.block and getItem(store.hand.tool.Name) then
+					return store.hand.tool.Name
+				end
+			end
+		end
+
+		local wool = getWool()
+		if wool and getItem(wool) then
+			return wool
+		end
+
+		for _, item in invItems() do
+			local itemType = item.itemType
+			if itemType and itemType ~= GUMDROP_ITEM then
+				local meta = bedwars.ItemMeta and bedwars.ItemMeta[itemType]
+				if meta and meta.block then
+					return itemType
+				end
+			end
+		end
+
+		return nil
+	end
+
+	local function placeAtWorldPos(worldPos, itemName)
+		if not itemName or not getItem(itemName) then
+			return false
+		end
+
+		local snapped = snapToGrid(worldPos)
+		if getPlacedBlock(snapped) then
+			return true
+		end
+
+		local placed = false
+		if type(bedwars.placeBlock) == 'function' then
+			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
+			placed = ok and (res ~= false)
+		end
+
+		if not placed and store.blockPlacer and bedwars.BlockController then
+			local prevType = store.blockPlacer.blockType
+			store.blockPlacer.blockType = itemName
+			local ok, res = pcall(function()
+				local blockPos = bedwars.BlockController:getBlockPosition(snapped)
+				return store.blockPlacer:placeBlock(blockPos)
+			end)
+			store.blockPlacer.blockType = prevType
+			placed = ok and (res ~= false)
+		end
+
+		return placed
+	end
+
+	local function executeHorizontalGumdrop()
+		if not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
+			return
+		end
+
+		local origin, forward, right = getHorizontalBasis()
+		if not origin then return end
+
+		local previousHand = store.hand and store.hand.tool
+		local supportBlock = findSupportBlock()
+		local gumdropItem = getItem(GUMDROP_ITEM) and GUMDROP_ITEM or nil
+
+		local frontDistance = (ForwardOffset and ForwardOffset.Value or 1) * BLOCK_SIZE
+		local basePos = Vector3.new(origin.X, origin.Y - BLOCK_SIZE, origin.Z) + forward * frontDistance
+
+		-- 1. 自分の目の前にブロックを1つ設置
+		if supportBlock then
+			placeAtWorldPos(basePos, supportBlock)
+			if PlaceDelay and PlaceDelay.Value > 0 then
+				task.wait(PlaceDelay.Value)
+			end
+		end
+
+		-- 2. 向いている方向に向かって横（左右）に Gumdrop を設置
+		if gumdropItem then
+			local halfSpan = math.max(0, math.floor((GumdropWidth and GumdropWidth.Value or 3) / 2))
+			for offset = -halfSpan, halfSpan do
+				if not AutoPlaceHorizontalGumdrop.Enabled then break end
+				local targetPos = basePos + (right * (offset * BLOCK_SIZE))
+				placeAtWorldPos(targetPos, gumdropItem)
+				if PlaceDelay and PlaceDelay.Value > 0 then
+					task.wait(PlaceDelay.Value)
+				end
+			end
+		else
+			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
+		end
+
+		-- 3. 元の手持ちアイテムへ戻す（任意）
+		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
+			pcall(switchItem, previousHand, 0)
+		end
+	end
+
+	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
+		Name = 'auto place horizontal gumdrop',
+		Function = function(callback)
+			if callback then
+				local alive = newRun(AutoPlaceHorizontalGumdrop)
+				task.spawn(function()
+					if not alive() then return end
+					executeHorizontalGumdrop()
+					-- ワンショット実行後に自動でトグルを戻す（再押下で再実行可能）
+					if AutoPlaceHorizontalGumdrop.Enabled then
+						AutoPlaceHorizontalGumdrop:Toggle(false)
+					end
+				end)
+			end
+		end,
+		Tooltip = 'places one block in front of you and lays gumdrops horizontally along your facing direction'
+	})
+
+	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Front Distance',
+		Min = 1,
+		Max = 4,
+		Default = 1,
+		Suffix = function(val)
+			return val == 1 and 'block' or 'blocks'
+		end
+	})
+
+	GumdropWidth = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Horizontal Width',
+		Min = 1,
+		Max = 7,
+		Default = 3,
+		Suffix = function(val)
+			return val == 1 and 'gumdrop' or 'gumdrops'
+		end
+	})
+
+	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Support Block',
+		List = {'Wool First', 'Hand First'},
+		Default = 'Wool First'
+	})
+
+	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Place Delay',
+		Min = 0,
+		Max = 0.25,
+		Default = 0.03,
+		Decimal = 100,
+		Suffix = 's'
+	})
+
+	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Switch Back',
+		Default = true,
+		Tooltip = 'restores your previous held item after placing'
+	})
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
