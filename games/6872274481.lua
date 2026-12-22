@@ -25993,10 +25993,43 @@ run(function()
 		end
 	end)
 end)
-run(function()
+local function safeRun()
 	local Players = game:GetService('Players')
 	local Workspace = game:GetService('Workspace')
 	local localPlayer = Players.LocalPlayer
+
+	local env = (type(getgenv) == 'function' and getgenv()) or _G
+	env.AeroModules = env.AeroModules or {}
+
+	local function log(msg)
+		warn('[AeroGumdrop] ' .. tostring(msg))
+	end
+
+	-- 1. フレームワーク側の CreateModule / 登録関数を広く探索
+	local function resolveCreateModule()
+		if type(CreateModule) == 'function' then
+			return CreateModule
+		end
+		if type(env.CreateModule) == 'function' then
+			return env.CreateModule
+		end
+
+		local gui = env.GuiLibrary or (shared and shared.GuiLibrary)
+		if gui then
+			if type(gui.CreateModule) == 'function' then
+				return function(opts)
+					return gui:CreateModule(opts)
+				end
+			end
+			if type(gui.ObjectsThatCanBeSaved) == 'table' and type(gui.CreateCustomModule) == 'function' then
+				return function(opts)
+					return gui:CreateCustomModule(opts)
+				end
+			end
+		end
+
+		return nil
+	end
 
 	local function getRootAndCamera()
 		local char = localPlayer and localPlayer.Character
@@ -26005,87 +26038,42 @@ run(function()
 		return char, root, cam
 	end
 
-	local function getFlatLook(root: BasePart, cam: Camera?)
+	local function getFlatLook(root, cam)
 		if cam then
-			local v = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-			if v.Magnitude > 1e-4 then
-				return v.Unit
+			local look = cam.CFrame.LookVector
+			local flat = Vector3.new(look.X, 0, look.Z)
+			if flat.Magnitude > 1e-4 then
+				return flat.Unit
 			end
 		end
-		local r = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
-		return r.Magnitude > 1e-4 and r.Unit or Vector3.new(0, 0, -1)
-	end
-
-	local GumdropPlacement = (type(CreateModule) == 'function' and CreateModule({
-		Name = 'GumdropDirection',
-		Tooltip = 'Place gumdrop toward look direction / snap to block face',
-		Function = function(callback)
-			if not callback then
-				return
-			end
-		end,
-	})) or AutoPlaceHorizontalGumdrop
-
-	if not GumdropPlacement then
-		return
+		local rLook = root.CFrame.LookVector
+		local flatRoot = Vector3.new(rLook.X, 0, rLook.Z)
+		return flatRoot.Magnitude > 1e-4 and flatRoot.Unit or Vector3.new(0, 0, -1)
 	end
 
 	local placementMode = 'Block Face Snap'
 	local stickToBlock = true
+	local enabled = false
 	local snapDistance = 8
 	local gridSize = 3
 
-	if GumdropPlacement.CreateDropdown then
-		GumdropPlacement:CreateDropdown({
-			Name = 'Direction Mode',
-			List = { 'Look Direction', 'Block Face Snap' },
-			Default = 'Block Face Snap',
-			Function = function(val)
-				placementMode = val
-			end,
-		})
+	local function snapVector(v, step)
+		return Vector3.new(
+			math.round(v.X / step) * step,
+			math.round(v.Y / step) * step,
+			math.round(v.Z / step) * step
+		)
 	end
 
-	if GumdropPlacement.CreateToggle then
-		GumdropPlacement:CreateToggle({
-			Name = 'Stick To Block',
-			Default = true,
-			Function = function(callback)
-				stickToBlock = callback
-			end,
-		})
-	end
-
-	-- 呼び出し側（リモート/設置関数）から参照できるようグローバルに公開
-	getgenv().AeroGumdropComputeTarget = function()
+	-- 呼び出し側（リモート/設置関数）から参照するターゲット計算
+	local function computeTarget()
 		local char, root, cam = getRootAndCamera()
 		if not root then
 			return nil
 		end
 
 		local lookDir = getFlatLook(root, cam)
-		local rayParams = RaycastParams.new()
-		rayParams.FilterType = Enum.RaycastFilterType.Exclude
-		rayParams.FilterDescendantsInstances = char and { char } or {}
+		local origin = root.Position + Vector3.new(0, 0.5, 0)
 
-		local hit = Workspace:Raycast(root.Position + Vector3.new(0, 0.5, 0), lookDir * snapDistance, rayParams)
-		if hit and stickToBlock then
-			local normal = hit.Normal
-			local snapped = Vector3.new(
-				math.round(hit.Position.X / gridSize) * gridSize,
-				math.round(hit.Position.Y / gridSize) * gridSize,
-				math.round(hit.Position.Z / gridSize) * gridSize
-			)
-			local pos = (placementMode == 'Block Face Snap')
-				and (snapped + normal * (gridSize * 0.6))
-				or (hit.Position + normal * (gridSize * 0.45))
-			local cf = CFrame.lookAt(pos, pos + normal)
-			return pos, cf, hit.Instance, normal
-		end
-
-		local fallbackPos = root.Position + lookDir * (gridSize * 1.2)
-		local fallbackCF = CFrame.lookAt(fallbackPos, fallbackPos + lookDir)
-		return fallbackPos, fallbackCF, nil, lookDir
-	end
-end)
+		if
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
