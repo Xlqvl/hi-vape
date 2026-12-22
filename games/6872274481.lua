@@ -26843,6 +26843,7 @@ local function initAutoPlaceHorizontalGumdrop()
 	local BlockTypeMode
 	local PlaceDelay
 	local AutoSwitchBack
+	local SnapToWallToggle
 
 	local function getHorizontalBasis()
 		local char = entitylib and entitylib.character
@@ -26915,7 +26916,6 @@ local function initAutoPlaceHorizontalGumdrop()
 		return true
 	end
 
-	-- 元の参考コードに近い「最小構成」で置く
 	local function placeRaw(gridPos, itemName)
 		if not itemName or not equipItem(itemName) then return false end
 		local worldPos = gridPos * BLOCK_SIZE
@@ -26938,6 +26938,46 @@ local function initAutoPlaceHorizontalGumdrop()
 		end
 
 		return false
+	end
+
+	-- 土台ブロックの側面へ Gumdrop を寄せて向きを合わせる（クライアント側補正）
+	local function snapGumdropToSupportFace(supportGrid, offsetGrid)
+		if not (SnapToWallToggle and SnapToWallToggle.Enabled) then return end
+
+		local supportCenter = supportGrid * BLOCK_SIZE
+		local gumdropCenter = (supportGrid + offsetGrid) * BLOCK_SIZE
+		local facePos = supportCenter + (offsetGrid * (BLOCK_SIZE * 0.52))
+		local lookTarget = supportCenter
+
+		task.delay(0.08, function()
+			pcall(function()
+				local mapFolder = workspace:FindFirstChild('Map') or workspace
+				local bestObj, bestDist = nil, BLOCK_SIZE * 2.5
+
+				for _, obj in ipairs(mapFolder:GetDescendants()) do
+					local nameLower = obj.Name:lower()
+					if nameLower:find('gumdrop') or nameLower:find('bounce') then
+						local part = obj:IsA('BasePart') and obj or (obj:IsA('Model') and (obj.PrimaryPart or obj:FindFirstChildWhichIsA('BasePart', true)) or nil)
+						if part then
+							local dist = (part.Position - gumdropCenter).Magnitude
+							if dist <= bestDist then
+								bestDist = dist
+								bestObj = obj
+							end
+						end
+					end
+				end
+
+				if not bestObj then return end
+
+				local lookCf = CFrame.lookAt(facePos, lookTarget)
+				if bestObj:IsA('Model') then
+					bestObj:PivotTo(lookCf)
+				elseif bestObj:IsA('BasePart') then
+					bestObj.CFrame = lookCf
+				end
+			end)
+		end)
 	end
 
 	local function executeFrontGumdrop()
@@ -26971,7 +27011,7 @@ local function initAutoPlaceHorizontalGumdrop()
 			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
 		end
 
-		-- 2. 土台ブロックの隣に Gumdrop（余計な法線改変・InvokeServer は外す）
+		-- 2. 土台ブロックの隣に Gumdrop を配置し、側面へ吸着補正
 		local offsetGrid = fwdGrid
 		if sideMode == 'Right' then offsetGrid = rightGrid
 		elseif sideMode == 'Left' then offsetGrid = -rightGrid
@@ -26979,7 +27019,9 @@ local function initAutoPlaceHorizontalGumdrop()
 
 		local gumdropGrid = supportGrid + offsetGrid
 		if gumdropItem then
-			placeRaw(gumdropGrid, gumdropItem)
+			if placeRaw(gumdropGrid, gumdropItem) then
+				snapGumdropToSupportFace(supportGrid, offsetGrid)
+			end
 		else
 			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
 		end
@@ -27003,7 +27045,7 @@ local function initAutoPlaceHorizontalGumdrop()
 				end
 			end)
 		end,
-		Tooltip = 'minimal fallback to place a support block and gumdrop reliably',
+		Tooltip = 'places a support block and gumdrop, then snaps the gumdrop against the block face',
 	})
 
 	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Gumdrop Side', List = {'Front', 'Right', 'Left', 'Back'}, Default = 'Front'})
@@ -27012,6 +27054,7 @@ local function initAutoPlaceHorizontalGumdrop()
 	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Support Block', List = {'Wool First', 'Hand First'}, Default = 'Wool First'})
 	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0.05, Max = 0.4, Default = 0.12, Decimal = 100, Suffix = 's'})
 	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Switch Back', Default = true, Tooltip = 'restores your previous held item after placing'})
+	SnapToWallToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Snap To Wall', Default = true, Tooltip = 'moves and rotates nearby gumdrop onto the block face'})
 end
 
 if type(run) == 'function' then
