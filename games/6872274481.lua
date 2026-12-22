@@ -26845,9 +26845,11 @@ run(function()
 	local BlockTypeMode
 	local PlaceDelay
 	local AutoSwitchBack
+	local YellowPreviewToggle
 
 	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
 	local BLOCK_SIZE = 3
+	local YELLOW_COLOR = Color3.fromRGB(255, 220, 45)
 
 	local function getHorizontalBasis()
 		if not entitylib or not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
@@ -26912,16 +26914,41 @@ run(function()
 		return nil
 	end
 
-	-- anchorGridPos: 張り付け元となるブロックのグリッド座標
+	local function applyYellowPreviewNear(worldPos, normalVec)
+		if not (YellowPreviewToggle and YellowPreviewToggle.Enabled) then return end
+		local folder = workspace:FindFirstChild('Map')
+		if not folder then return end
+
+		task.delay(0.05, function()
+			pcall(function()
+				for _, obj in ipairs(folder:GetDescendants()) do
+					if obj:IsA('BasePart') and obj.Name:lower():find('gumdrop') then
+						if (obj.Position - worldPos).Magnitude <= BLOCK_SIZE * 1.5 then
+							obj.Color = YELLOW_COLOR
+							if normalVec and normalVec.Magnitude > 0 then
+								local cf = CFrame.lookAt(obj.Position, obj.Position + normalVec)
+								obj.CFrame = CFrame.new(obj.Position) * cf.Rotation
+							end
+						end
+					end
+				end
+			end)
+		end)
+	end
+
+	-- anchorGridPos: 張り付け元ブロックのグリッド座標
 	-- placeGridPos: 設置先グリッド座標
-	-- faceNormal: ブロックからGumdropへ向かう法線（= Gumdropをブロックへ向けて置く側）
-	local function placeAtGridPos(anchorGridPos, placeGridPos, faceNormal, itemName)
+	-- faceNormal: ブロック側面へ張り付く法線
+	local function placeAtGridPos(anchorGridPos, placeGridPos, faceNormal, itemName, isGumdrop)
 		if not itemName then return false end
 		local itemData, slot = getItem(itemName)
 		if not itemData then return false end
 
 		local snapped = placeGridPos * BLOCK_SIZE
 		if type(getPlacedBlock) == 'function' and getPlacedBlock(snapped) then
+			if isGumdrop then
+				applyYellowPreviewNear(snapped, faceNormal)
+			end
 			return true
 		end
 
@@ -26934,7 +26961,7 @@ run(function()
 			pcall(hotbarSwitch, slot)
 		end
 
-		-- 2. BlockPlacer 経由（法線・向きを反映）
+		-- 2. BlockPlacer 経由（側面法線・向きを反映）
 		if store and store.blockPlacer then
 			local prevType = store.blockPlacer.blockType
 			local prevNormal = store.blockPlacer.normal
@@ -26951,6 +26978,9 @@ run(function()
 			store.blockPlacer.blockType = prevType
 			store.blockPlacer.normal = prevNormal
 			if ok and res ~= false then
+				if isGumdrop then
+					applyYellowPreviewNear(snapped, faceNormal)
+				end
 				return true
 			end
 		end
@@ -26959,16 +26989,20 @@ run(function()
 		if bedwars and type(bedwars.placeBlock) == 'function' then
 			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
 			if ok and res ~= false then
+				if isGumdrop then
+					applyYellowPreviewNear(snapped, faceNormal)
+				end
 				return true
 			end
 		end
 
-		-- 4. リモート直接フォールバック（ブロック側面への張り付け・向きの明示）
+		-- 4. リモート直接フォールバック（黄色バリアント/法線指定）
 		local placeRemote = type(getNetRemote) == 'function' and getNetRemote('PlaceBlock', false) or nil
 		if placeRemote and placeRemote:IsA('RemoteFunction') then
 			local payload = {
 				blockType = itemName,
-				blockData = 0,
+				blockData = isGumdrop and 1 or 0,
+				color = isGumdrop and 'yellow' or nil,
 				position = placeGridPos,
 				blockPosition = placeGridPos,
 				anchorPosition = anchorGridPos,
@@ -26979,7 +27013,12 @@ run(function()
 			local ok = pcall(function()
 				placeRemote:InvokeServer(payload)
 			end)
-			if ok then return true end
+			if ok then
+				if isGumdrop then
+					applyYellowPreviewNear(snapped, faceNormal)
+				end
+				return true
+			end
 		end
 
 		return false
@@ -27014,108 +27053,4 @@ run(function()
 			stepZ = forward.Z >= 0 and 1 or -1
 		end
 		local fwdGrid = Vector3.new(stepX, 0, stepZ)
-		local rightGrid = Vector3.new(-stepZ, 0, stepX)
-
-		-- 1. 正面に土台ブロックを1つ設置
-		local supportGridPos = baseGrid + (fwdGrid * frontBlocks)
-		if supportBlock then
-			placeAtGridPos(baseGrid, supportGridPos, fwdGrid, supportBlock)
-			if PlaceDelay and PlaceDelay.Value > 0 then
-				task.wait(PlaceDelay.Value)
-			end
-		else
-			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
-		end
-
-		-- 2. Gumdrop をブロックに張り付けた状態（かつブロックへ向けて置く）で配置
-		local gumdropGridPos
-		local gumdropNormal
-		if sideMode == 'Right' then
-			gumdropNormal = rightGrid
-			gumdropGridPos = supportGridPos + rightGrid
-		elseif sideMode == 'Left' then
-			gumdropNormal = -rightGrid
-			gumdropGridPos = supportGridPos - rightGrid
-		else
-			-- Front: 正面ブロックのさらに前側面へ張り付け、プレイヤー側/ブロック側へ向ける
-			gumdropNormal = fwdGrid
-			gumdropGridPos = supportGridPos + fwdGrid
-		end
-
-		if gumdropItem then
-			placeAtGridPos(supportGridPos, gumdropGridPos, gumdropNormal, gumdropItem)
-		else
-			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
-		end
-
-		-- 3. 元の手持ちアイテムへ戻す
-		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
-			pcall(switchItem, previousHand, 0)
-		end
-	end
-
-	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
-		Name = 'auto place horizontal gumdrop',
-		Function = function(callback)
-			if callback then
-				local alive = newRun(AutoPlaceHorizontalGumdrop)
-				task.spawn(function()
-					if not alive() then return end
-					executeFrontGumdrop()
-					if AutoPlaceHorizontalGumdrop.Enabled then
-						AutoPlaceHorizontalGumdrop:Toggle(false)
-					end
-				end)
-			end
-		end,
-		Tooltip = 'places a support block in front and attaches a gumdrop horizontally facing the block'
-	})
-
-	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Gumdrop Side',
-		List = {'Front', 'Right', 'Left'},
-		Default = 'Front'
-	})
-
-	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Front Distance',
-		Min = 1,
-		Max = 4,
-		Default = 1,
-		Suffix = function(val)
-			return val == 1 and 'block' or 'blocks'
-		end
-	})
-
-	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Height Offset',
-		Min = -2,
-		Max = 2,
-		Default = 0,
-		Suffix = function(val)
-			return val == 1 and 'block' or 'blocks'
-		end
-	})
-
-	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Support Block',
-		List = {'Wool First', 'Hand First'},
-		Default = 'Wool First'
-	})
-
-	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Place Delay',
-		Min = 0,
-		Max = 0.25,
-		Default = 0.04,
-		Decimal = 100,
-		Suffix = 's'
-	})
-
-	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
-		Name = 'Switch Back',
-		Default = true,
-		Tooltip = 'restores your previous held item after placing'
-	})
-end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
