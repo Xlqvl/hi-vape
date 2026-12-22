@@ -26828,238 +26828,36 @@ run(function()
 		Tooltip = 'sets DFIntS2PhysicsSenderRate to 38000'
 	})
 end)
-local function initAutoPlaceHorizontalGumdrop()
-	local cats = vape and vape.Categories
-	local kitCategory = cats and (cats.Kit or cats.Kits or cats.Utility or cats.World)
-	if not kitCategory then return end
+local function aimAndClickGumdropFace(targetGrid, faceNormal, gumdropTool)
+	local camera = workspace.CurrentCamera
+	if not camera then return false end
 
-	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
-	local BLOCK_SIZE = 3
+	local blockSize = 3
+	local blockCenter = targetGrid * blockSize
+	local facePoint = blockCenter + (faceNormal * (blockSize * 0.5))
 
-	local AutoPlaceHorizontalGumdrop
-	local SideDirection
-	local ForwardOffset
-	local HeightOffset
-	local BlockTypeMode
-	local PlaceDelay
-	local AutoSwitchBack
-	local SnapToWallToggle
-
-	local function getHorizontalBasis()
-		local char = entitylib and entitylib.character
-		local root = entitylib and entitylib.isAlive and char and char.RootPart
-		if not root then return nil end
-
-		local look = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
-		local flat = Vector3.new(look.X, 0, look.Z)
-		if flat.Magnitude < 1e-3 then
-			local rlook = root.CFrame.LookVector
-			flat = Vector3.new(rlook.X, 0, rlook.Z)
-		end
-		if flat.Magnitude < 1e-3 then
-			flat = Vector3.new(0, 0, -1)
-		end
-
-		local forward = flat.Unit
-		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
-		return root.Position, forward, right
-	end
-
-	local function toGridVector(worldPos)
-		local ctrl = bedwars and bedwars.BlockController
-		if ctrl and type(ctrl.getBlockPosition) == 'function' then
-			local ok, grid = pcall(ctrl.getBlockPosition, ctrl, worldPos)
-			if ok and typeof(grid) == 'Vector3' then
-				return Vector3.new(math.round(grid.X), math.round(grid.Y), math.round(grid.Z))
-			end
-		end
-		return Vector3.new(
-			math.round(worldPos.X / BLOCK_SIZE),
-			math.round(worldPos.Y / BLOCK_SIZE),
-			math.round(worldPos.Z / BLOCK_SIZE)
-		)
-	end
-
-	local function findSupportBlock()
-		local handTool = store and store.hand and store.hand.tool
-		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' and handTool and handTool.Name ~= GUMDROP_ITEM then
-			local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[handTool.Name]
-			if meta and meta.block and getItem(handTool.Name) then
-				return handTool.Name
-			end
-		end
-
-		local wool = type(getWool) == 'function' and getWool() or nil
-		if wool and getItem(wool) then
-			return wool
-		end
-
-		for _, item in invItems() do
-			local itemType = item.itemType
-			local meta = itemType and bedwars and bedwars.ItemMeta and bedwars.ItemMeta[itemType]
-			if itemType ~= GUMDROP_ITEM and meta and meta.block then
-				return itemType
-			end
-		end
-		return nil
-	end
-
-	local function equipItem(itemName)
-		local itemData, slot = getItem(itemName)
-		if not itemData then return false end
-		if itemData.tool then
-			pcall(switchItem, itemData.tool, 0.05)
-		elseif type(slot) == 'number' then
-			pcall(hotbarSwitch, slot)
-		end
-		task.wait(0.06)
-		return true
-	end
-
-	local function placeRaw(gridPos, itemName)
-		if not itemName or not equipItem(itemName) then return false end
-		local worldPos = gridPos * BLOCK_SIZE
-
-		if store and store.blockPlacer and type(store.blockPlacer.placeBlock) == 'function' then
-			local prevType = store.blockPlacer.blockType
-			store.blockPlacer.blockType = itemName
-			local ok, res = pcall(store.blockPlacer.placeBlock, store.blockPlacer, gridPos)
-			store.blockPlacer.blockType = prevType
-			if ok and res ~= false then
-				return true
-			end
-		end
-
-		if bedwars and type(bedwars.placeBlock) == 'function' then
-			local ok, res = pcall(bedwars.placeBlock, worldPos, itemName)
-			if ok and res ~= false then
-				return true
-			end
-		end
-
-		return false
-	end
-
-	-- 土台ブロックの側面へ Gumdrop を寄せて向きを合わせる（クライアント側補正）
-	local function snapGumdropToSupportFace(supportGrid, offsetGrid)
-		if not (SnapToWallToggle and SnapToWallToggle.Enabled) then return end
-
-		local supportCenter = supportGrid * BLOCK_SIZE
-		local gumdropCenter = (supportGrid + offsetGrid) * BLOCK_SIZE
-		local facePos = supportCenter + (offsetGrid * (BLOCK_SIZE * 0.52))
-		local lookTarget = supportCenter
-
-		task.delay(0.08, function()
-			pcall(function()
-				local mapFolder = workspace:FindFirstChild('Map') or workspace
-				local bestObj, bestDist = nil, BLOCK_SIZE * 2.5
-
-				for _, obj in ipairs(mapFolder:GetDescendants()) do
-					local nameLower = obj.Name:lower()
-					if nameLower:find('gumdrop') or nameLower:find('bounce') then
-						local part = obj:IsA('BasePart') and obj or (obj:IsA('Model') and (obj.PrimaryPart or obj:FindFirstChildWhichIsA('BasePart', true)) or nil)
-						if part then
-							local dist = (part.Position - gumdropCenter).Magnitude
-							if dist <= bestDist then
-								bestDist = dist
-								bestObj = obj
-							end
-						end
-					end
-				end
-
-				if not bestObj then return end
-
-				local lookCf = CFrame.lookAt(facePos, lookTarget)
-				if bestObj:IsA('Model') then
-					bestObj:PivotTo(lookCf)
-				elseif bestObj:IsA('BasePart') then
-					bestObj.CFrame = lookCf
-				end
-			end)
+	-- 1. まず装備中ツール側のクリック発火を試す（手動クリックに最も近い経路）
+	if gumdropTool and type(gumdropTool.Activate) == 'function' then
+		local ok = pcall(function()
+			gumdropTool:Activate()
 		end)
+		if ok then return true end
 	end
 
-	local function executeFrontGumdrop()
-		local origin, forward = getHorizontalBasis()
-		if not origin then return end
-
-		local previousHand = store and store.hand and store.hand.tool
-		local supportBlock = findSupportBlock()
-		local gumdropItem = getItem(GUMDROP_ITEM) and GUMDROP_ITEM or nil
-
-		local frontBlocks = math.max(1, math.round((ForwardOffset and ForwardOffset.Value) or 1))
-		local yBlocks = math.round((HeightOffset and HeightOffset.Value) or 0)
-		local sideMode = (SideDirection and SideDirection.Value) or 'Front'
-
-		local baseGrid = toGridVector(Vector3.new(origin.X, origin.Y + yBlocks * BLOCK_SIZE, origin.Z))
-		local stepX = math.round(forward.X)
-		local stepZ = math.round(forward.Z)
-		if stepX == 0 and stepZ == 0 then
-			stepZ = forward.Z >= 0 and 1 or -1
-		end
-		local fwdGrid = Vector3.new(stepX, 0, stepZ)
-		local rightGrid = Vector3.new(-stepZ, 0, stepX)
-
-		-- 1. 正面に土台ブロック
-		local supportGrid = baseGrid + (fwdGrid * frontBlocks)
-		if supportBlock then
-			placeRaw(supportGrid, supportBlock)
-			local delaySec = (PlaceDelay and PlaceDelay.Value) or 0.12
-			if delaySec > 0 then task.wait(delaySec) end
-		else
-			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
-		end
-
-		-- 2. 土台ブロックの隣に Gumdrop を配置し、側面へ吸着補正
-		local offsetGrid = fwdGrid
-		if sideMode == 'Right' then offsetGrid = rightGrid
-		elseif sideMode == 'Left' then offsetGrid = -rightGrid
-		elseif sideMode == 'Back' then offsetGrid = -fwdGrid end
-
-		local gumdropGrid = supportGrid + offsetGrid
-		if gumdropItem then
-			if placeRaw(gumdropGrid, gumdropItem) then
-				snapGumdropToSupportFace(supportGrid, offsetGrid)
-			end
-		else
-			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
-		end
-
-		-- 3. 元の手持ちへ戻す
-		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
-			pcall(switchItem, previousHand, 0)
-		end
+	-- 2. 次に BlockPlacer へ座標と面情報を渡す（環境依存のフォールバック）
+	if store and store.blockPlacer and type(store.blockPlacer.placeBlock) == 'function' then
+		local ok = pcall(function()
+			store.blockPlacer:placeBlock(targetGrid)
+		end)
+		if ok then return true end
 	end
 
-	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
-		Name = 'auto place horizontal gumdrop',
-		Function = function(callback)
-			if not callback then return end
-			local alive = newRun(AutoPlaceHorizontalGumdrop)
-			task.spawn(function()
-				if not alive() then return end
-				executeFrontGumdrop()
-				if AutoPlaceHorizontalGumdrop.Enabled then
-					AutoPlaceHorizontalGumdrop:Toggle(false)
-				end
-			end)
-		end,
-		Tooltip = 'places a support block and gumdrop, then snaps the gumdrop against the block face',
-	})
+	-- 3. 最後にワールド座標指定のフォールバック
+	if bedwars and type(bedwars.placeBlock) == 'function' then
+		local ok = pcall(bedwars.placeBlock, facePoint, 'gumdrop_bounce_pad')
+		if ok then return true end
+	end
 
-	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Gumdrop Side', List = {'Front', 'Right', 'Left', 'Back'}, Default = 'Front'})
-	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Front Distance', Min = 1, Max = 4, Default = 1, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
-	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Height Offset', Min = -2, Max = 2, Default = 0, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
-	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Support Block', List = {'Wool First', 'Hand First'}, Default = 'Wool First'})
-	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0.05, Max = 0.4, Default = 0.12, Decimal = 100, Suffix = 's'})
-	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Switch Back', Default = true, Tooltip = 'restores your previous held item after placing'})
-	SnapToWallToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Snap To Wall', Default = true, Tooltip = 'moves and rotates nearby gumdrop onto the block face'})
-end
-
-if type(run) == 'function' then
-	run(initAutoPlaceHorizontalGumdrop)
-else
-	initAutoPlaceHorizontalGumdrop()
+	return false
 end
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
