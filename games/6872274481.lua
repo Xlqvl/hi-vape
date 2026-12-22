@@ -26828,5 +26828,183 @@ run(function()
 		Tooltip = 'sets DFIntS2PhysicsSenderRate to 38000'
 	})
 end)
+run(function()
+	local AutoPlaceHorizontalGumdrop
+	local DelaySlider
+	local RangeSlider
+	local AutoSwitchToggle
+	local ForwardToggle
+	local BackwardToggle
+	local RightToggle
+	local LeftToggle
 
+	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
+	local placedCooldown = {}
+	local lastPlaceTime = 0
+
+	local function getKitCategory()
+		local cats = vape and vape.Categories
+		if not cats then return nil end
+		return cats.Kit or cats.Kits or cats.World or cats.Blatant
+	end
+
+	local function getHorizontalBasis()
+		local root = entitylib and entitylib.character and entitylib.character.RootPart
+		if not root then return nil end
+
+		local lookSource = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
+		local forward = Vector3.new(lookSource.X, 0, lookSource.Z)
+		if forward.Magnitude < 0.001 then
+			forward = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+		end
+		if forward.Magnitude < 0.001 then
+			forward = Vector3.new(0, 0, -1)
+		end
+		forward = forward.Unit
+		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
+
+		return root.Position, forward, right
+	end
+
+	local function vectorToNormalId(vec)
+		local normals = {
+			{dir = Vector3.new(1, 0, 0), id = Enum.NormalId.Right},
+			{dir = Vector3.new(-1, 0, 0), id = Enum.NormalId.Left},
+			{dir = Vector3.new(0, 1, 0), id = Enum.NormalId.Top},
+			{dir = Vector3.new(0, -1, 0), id = Enum.NormalId.Bottom},
+			{dir = Vector3.new(0, 0, 1), id = Enum.NormalId.Back},
+			{dir = Vector3.new(0, 0, -1), id = Enum.NormalId.Front},
+		}
+		local bestId, bestDot = Enum.NormalId.Right, -math.huge
+		for _, entry in ipairs(normals) do
+			local dot = vec:Dot(entry.dir)
+			if dot > bestDot then
+				bestDot = dot
+				bestId = entry.id
+			end
+		end
+		return bestId
+	end
+
+	local function findGumdropItem()
+		if type(getItem) == 'function' then
+			local item, slot = getItem(GUMDROP_ITEM)
+			if item then return item, slot end
+		end
+		local inv = store and store.inventory and store.inventory.inventory and store.inventory.inventory.items
+		if type(inv) == 'table' then
+			for slot, item in pairs(inv) do
+				if type(item) == 'table' and tostring(item.itemType):find('gumdrop') then
+					return item, slot
+				end
+			end
+		end
+		return nil, nil
+	end
+
+	local function tryEnsureGumdropEquipped()
+		local item = findGumdropItem()
+		if not item then return false end
+
+		local hand = lplr.Character and lplr.Character:FindFirstChild('HandInvItem')
+		local currentTool = hand and hand.Value
+		if currentTool and tostring(currentTool.Name):find('gumdrop') then
+			return true
+		end
+
+		if not (AutoSwitchToggle and AutoSwitchToggle.Enabled) then
+			return false
+		end
+
+		if type(getHotbar) == 'function' and item.tool and type(hotbarSwitch) == 'function' then
+			local hotbarSlot = getHotbar(item.tool)
+			if hotbarSlot ~= nil then
+				hotbarSwitch(hotbarSlot)
+			end
+		end
+
+		if item.tool and type(switchItem) == 'function' then
+			pcall(switchItem, item.tool, 0.03)
+		end
+
+		return true
+	end
+
+	local function placeHorizontalGumdropAt(anchorBlockPos, placePos, normalVec)
+		local normalId = vectorToNormalId(normalVec)
+		local item = findGumdropItem()
+		local itemType = (item and item.itemType) or GUMDROP_ITEM
+
+		-- 1) BlockPlacer 経由（法線プロパティが参照される環境向け）
+		if store and store.blockPlacer and bedwars and bedwars.BlockController then
+			local ok = pcall(function()
+				store.blockPlacer.blockType = itemType
+				if type(store.blockPlacer.placeBlock) == 'function' then
+					local oldNormal = store.blockPlacer.normal
+					store.blockPlacer.normal = normalId
+					store.blockPlacer:placeBlock(placePos)
+					store.blockPlacer.normal = oldNormal
+				end
+			end)
+			if ok then
+				-- 2) サーバー側へ明示的に blockNormal / hitNormal を送るフォールバック
+				pcall(function()
+					local net = type(getNetManaged) == 'function' and getNetManaged(false) or nil
+					local remote = net and (net:FindFirstChild('PlaceBlock') or net:FindFirstChild('PlaceBlockEvent'))
+					if remote and remote:IsA('RemoteFunction') then
+						remote:InvokeServer({
+							blockType = itemType,
+							blockPosition = placePos,
+							blockNormal = normalVec,
+							hitNormal = normalVec
+						})
+					elseif remote and remote:IsA('RemoteEvent') then
+						remote:FireServer({
+							blockType = itemType,
+							blockPosition = placePos,
+							blockNormal = normalVec,
+							hitNormal = normalVec
+						})
+					end
+				end)
+				return true
+			end
+		end
+
+		-- 3) 既存ヘルパー bedwars.placeBlock フォールバック
+		if bedwars and type(bedwars.placeBlock) == 'function' then
+			local ok = pcall(bedwars.placeBlock, placePos * 3, itemType)
+			if ok then return true end
+		end
+
+		-- 4) anchorBlockPos 側の法線指定フォールバック
+		if anchorBlockPos and bedwars and bedwars.BlockEngine and type(bedwars.BlockEngine.placeBlock) == 'function' then
+			local ok = pcall(function()
+				bedwars.BlockEngine:placeBlock(placePos, itemType, {
+					blockNormal = normalVec,
+					normalId = normalId
+				})
+			end)
+			if ok then return true end
+		end
+
+		return false
+	end
+
+	local function getCandidateDirections(forward, right)
+		local dirs = {}
+		if ForwardToggle and ForwardToggle.Enabled then
+			table.insert(dirs, {name = 'Forward', vec = forward})
+		end
+		if BackwardToggle and BackwardToggle.Enabled then
+			table.insert(dirs, {name = 'Backward', vec = -forward})
+		end
+		if RightToggle and RightToggle.Enabled then
+			table.insert(dirs, {name = 'Right', vec = right})
+		end
+		if LeftToggle and LeftToggle.Enabled then
+			table.insert(dirs, {name = 'Left', vec = -right})
+		end
+		return dirs
+	end
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
