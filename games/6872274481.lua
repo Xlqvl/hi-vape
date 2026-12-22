@@ -26017,324 +26017,6 @@ run(function()
 			math.round(pos.Z / GRID_SIZE) * GRID_SIZE
 		)
 	end
-
-	local function getBlockAtGrid(gridPos)
-		if not (bedwars and bedwars.BlockController) then
-			return nil
-		end
-		local blockStore = bedwars.BlockController:getStore()
-		if not blockStore then
-			return nil
-		end
-		return blockStore:getBlockAt(gridPos)
-	end
-
-	local function restoreAutoRotate()
-		if autoRotateOverridden then
-			autoRotateOverridden = false
-			if entitylib.isAlive and entitylib.character and entitylib.character.Humanoid then
-				entitylib.character.Humanoid.AutoRotate = true
-			end
-		end
-	end
-
-	local function isActivelyPlacing()
-		if inputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
-			return true
-		end
-		return (os.clock() - lastPlaceTime) <= 0.35
-	end
-
-	local function isBuildingUp(targetGrid, underGrid, root, humanoid)
-		local ascending = humanoid.Jump
-			or root.AssemblyLinearVelocity.Y > 1.5
-			or (os.clock() - lastUpPlaceTime) <= 0.45
-
-		-- 足元より下に置こうとしている場合はブリッジ扱い（除外）
-		if targetGrid.Y < underGrid.Y then
-			return false
-		end
-
-		-- 足元と同じ高さで、上昇しておらず、下が空洞ならフラットなブリッジ扱い（除外）
-		if targetGrid.Y == underGrid.Y and not ascending then
-			local blockBelow = getBlockAtGrid(targetGrid - Vector3.new(0, GRID_SIZE, 0))
-			if blockBelow == nil then
-				return false
-			end
-		end
-
-		return ascending or targetGrid.Y > underGrid.Y or getBlockAtGrid(targetGrid - Vector3.new(0, GRID_SIZE, 0)) ~= nil
-	end
-
-	local function findTargetBuildGrid(root, humanoid)
-		local rootPos = root.Position
-		local feetY = rootPos.Y - (entitylib.character.HipHeight or 2) - 1
-		local underGrid = roundToGrid(Vector3.new(rootPos.X, feetY, rootPos.Z))
-
-		local camLook = gameCamera and gameCamera.CFrame.LookVector or root.CFrame.LookVector
-		local flatLook = Vector3.new(camLook.X, 0, camLook.Z)
-		if flatLook.Magnitude > 0.01 then
-			flatLook = flatLook.Unit
-		else
-			flatLook = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z).Unit
-		end
-
-		local moveDir = Vector3.new(humanoid.MoveDirection.X, 0, humanoid.MoveDirection.Z)
-		if moveDir.Magnitude > 0.01 then
-			moveDir = moveDir.Unit
-		end
-
-		local sens = Sensitivity.Value
-		local seamThreshold = math.clamp(0.12 + sens * 0.03, 0.12, 0.42)
-
-		local bestGrid = nil
-		local bestScore = -math.huge
-
-		-- ビルドアップ用のグリッド候補（同高度＋1段上）
-		local offsets = {
-			Vector3.new(GRID_SIZE, 0, 0),
-			Vector3.new(-GRID_SIZE, 0, 0),
-			Vector3.new(0, 0, GRID_SIZE),
-			Vector3.new(0, 0, -GRID_SIZE),
-			Vector3.new(GRID_SIZE, GRID_SIZE, 0),
-			Vector3.new(-GRID_SIZE, GRID_SIZE, 0),
-			Vector3.new(0, GRID_SIZE, GRID_SIZE),
-			Vector3.new(0, GRID_SIZE, -GRID_SIZE)
-		}
-
-		for _, offset in offsets do
-			local candidate = underGrid + offset
-			local toCandidate = Vector3.new(candidate.X - rootPos.X, 0, candidate.Z - rootPos.Z)
-			local dist = toCandidate.Magnitude
-
-			if dist > 0.05 and dist <= GRID_SIZE * 1.45 then
-				local dir = toCandidate.Unit
-				local lookDot = flatLook:Dot(dir)
-				local moveDot = moveDir.Magnitude > 0.01 and moveDir:Dot(dir) or 0
-
-				local leanBias = (GRID_SIZE * 0.5 - math.abs(candidate.X - rootPos.X)) / GRID_SIZE
-					+ (GRID_SIZE * 0.5 - math.abs(candidate.Z - rootPos.Z)) / GRID_SIZE
-
-				local isEmpty = getBlockAtGrid(candidate) == nil
-				local placeMatch = (lastPlacedGrid and (candidate - lastPlacedGrid).Magnitude < GRID_SIZE * 1.1) and 0.35 or 0
-				local score = lookDot * 1.3 + moveDot * 0.9 + leanBias * 0.5 + (isEmpty and 0.4 or -0.5) + placeMatch
-
-				if score > bestScore then
-					bestScore = score
-					bestGrid = candidate
-				end
-			end
-		end
-
-		if bestGrid and bestScore > (0.5 - seamThreshold) then
-			return bestGrid, underGrid
-		end
-
-		return nil, underGrid
-	end
-
-	BetterBuilding = vape.Categories.World:CreateModule({
-		Name = 'BetterBuilding',
-		Function = function(callback)
-			if callback then
-				if bedwars and bedwars.BlockPlacer and not oldPlaceBlock then
-					oldPlaceBlock = bedwars.BlockPlacer.placeBlock
-					bedwars.BlockPlacer.placeBlock = function(self, gridPos, ...)
-						if BetterBuilding.Enabled and typeof(gridPos) == 'Vector3' then
-							lastPlaceTime = os.clock()
-							lastPlacedGrid = gridPos
-
-							if entitylib.isAlive and entitylib.character and entitylib.character.RootPart then
-								local root = entitylib.character.RootPart
-								local feetY = root.Position.Y - (entitylib.character.HipHeight or 2) - 1
-								local underGrid = roundToGrid(Vector3.new(root.Position.X, feetY, root.Position.Z))
-								if gridPos.Y >= underGrid.Y and (root.AssemblyLinearVelocity.Y > 1.5 or gridPos.Y > underGrid.Y) then
-									lastUpPlaceTime = os.clock()
-								end
-							end
-						end
-						return oldPlaceBlock(self, gridPos, ...)
-					end
-				end
-
-				BetterBuilding:Clean(runService.PreSimulation:Connect(function(dt)
-					if not entitylib.isAlive or not entitylib.character then
-						restoreAutoRotate()
-						return
-					end
-
-					local root = entitylib.character.RootPart
-					local humanoid = entitylib.character.Humanoid
-					if not root or not humanoid then
-						return
-					end
-
-					-- ブロックを持っていて、かつ実際に置いている最中だけ動作
-					if not (store.hand and store.hand.toolType == 'block') or not isActivelyPlacing() then
-						restoreAutoRotate()
-						return
-					end
-
-					local targetGrid, underGrid = findTargetBuildGrid(root, humanoid)
-					if not targetGrid then
-						restoreAutoRotate()
-						return
-					end
-
-					-- ビルドアップ中のみ適用（ブリッジは除外）
-					if not isBuildingUp(targetGrid, underGrid, root, humanoid) then
-						restoreAutoRotate()
-						return
-					end
-
-					local rootPos = root.Position
-					local flatDir = Vector3.new(targetGrid.X - rootPos.X, 0, targetGrid.Z - rootPos.Z)
-					if flatDir.Magnitude < 0.05 then
-						restoreAutoRotate()
-						return
-					end
-					flatDir = flatDir.Unit
-
-					humanoid.AutoRotate = false
-					autoRotateOverridden = true
-
-					local targetRotCF = CFrame.lookAt(rootPos, rootPos + flatDir)
-					local sens = Sensitivity.Value
-
-					local rotAlpha
-					if LegitMode.Enabled then
-						rotAlpha = math.clamp(dt * (3.5 + sens * 1.35), 0.02, 1)
-					else
-						rotAlpha = math.clamp(0.45 + sens * 0.055, 0.45, 1)
-					end
-
-					local newCFrame = root.CFrame:Lerp(targetRotCF, rotAlpha)
-					newCFrame = CFrame.new(rootPos) * newCFrame.Rotation
-
-					if MoveOption.Enabled then
-						local currentUnder = roundToGrid(Vector3.new(rootPos.X, rootPos.Y, rootPos.Z))
-						local safePoint = Vector3.new(
-							math.clamp(targetGrid.X, currentUnder.X - GRID_SIZE * 0.42, currentUnder.X + GRID_SIZE * 0.42),
-							rootPos.Y,
-							math.clamp(targetGrid.Z, currentUnder.Z - GRID_SIZE * 0.42, currentUnder.Z + GRID_SIZE * 0.42)
-						)
-						local moveDelta = safePoint - rootPos
-						if moveDelta.Magnitude > 0.02 then
-							local moveAlpha = LegitMode.Enabled
-								and math.clamp(dt * (2.5 + sens * 0.7), 0.01, 0.35)
-								or math.clamp(0.2 + sens * 0.06, 0.2, 0.85)
-							local step = moveDelta * moveAlpha
-
-							wallRayParams.FilterDescendantsInstances = {lplr.Character, gameCamera}
-							local hit = workspace:Raycast(rootPos, step.Unit * (step.Magnitude + 1.2), wallRayParams)
-							if not hit then
-								newCFrame += step
-							end
-						end
-					end
-
-					root.CFrame = newCFrame
-				end))
-			else
-				if oldPlaceBlock and bedwars and bedwars.BlockPlacer then
-					bedwars.BlockPlacer.placeBlock = oldPlaceBlock
-					oldPlaceBlock = nil
-				end
-				lastPlaceTime = 0
-				lastUpPlaceTime = 0
-				lastPlacedGrid = nil
-				restoreAutoRotate()
-			end
-		end,
-		ExtraText = function()
-			return LegitMode.Enabled and 'Legit' or 'Blatant'
-		end,
-		Tooltip = 'Turns your body toward the target grid while building up (ignores flat bridging).'
-	})
-
-	LegitMode = BetterBuilding:CreateToggle({
-		Name = 'Legit',
-		Default = true,
-		Tooltip = 'Smoothly rotates your body toward the target grid instead of snapping.'
-	})
-
-	MoveOption = BetterBuilding:CreateToggle({
-		Name = 'Move',
-		Default = false,
-		Tooltip = 'Also physically nudges your character toward the target grid via CFrame.'
-	})
-
-	Sensitivity = BetterBuilding:CreateSlider({
-		Name = 'Sensitivity',
-		Min = 1,
-		Max = 10,
-		Default = 6,
-		Decimal = 10,
-		Tooltip = 'Controls rotation responsiveness and grid lock sensitivity.'
-	})
-end)
-
-run(function()
-	local MyTP
-	local Transparency
-
-	local savedTransparencies = {}
-	local trackedCharacter = nil
-
-	local function restoreTransparencies()
-		for obj, origValue in savedTransparencies do
-			if obj and obj.Parent then
-				obj.Transparency = origValue
-			end
-		end
-		table.clear(savedTransparencies)
-		trackedCharacter = nil
-	end
-
-	MyTP = vape.Categories.Render:CreateModule({
-		Name = 'MyTP',
-		Function = function(callback)
-			if callback then
-				MyTP:Clean(runService.RenderStepped:Connect(function()
-					local char = lplr and lplr.Character
-					if not char then
-						return
-					end
-
-					if trackedCharacter ~= char then
-						table.clear(savedTransparencies)
-						trackedCharacter = char
-					end
-
-					local targetVal = Transparency.Value
-					for _, obj in char:GetDescendants() do
-						if (obj:IsA('BasePart') or obj:IsA('Decal') or obj:IsA('Texture')) and obj.Name ~= 'HumanoidRootPart' then
-							if savedTransparencies[obj] == nil then
-								savedTransparencies[obj] = obj.Transparency
-							end
-							obj.Transparency = targetVal
-						end
-					end
-				end))
-			else
-				restoreTransparencies()
-			end
-		end,
-		ExtraText = function()
-			return string.format('%.2f', Transparency.Value)
-		end,
-		Tooltip = 'Makes your own character transparent so you can see around you easier.'
-	})
-
-	Transparency = MyTP:CreateSlider({
-		Name = 'Transparency',
-		Min = 0,
-		Max = 1,
-		Default = 0.5,
-		Decimal = 100,
-		Tooltip = 'Transparency of your character (1 = completely invisible).'
-	})
-end)
 run(function()
 	local kitCategory = vape.Categories.Kit
 		or vape.Categories.Kits
@@ -26342,8 +26024,9 @@ run(function()
 		or vape.Categories.World
 
 	local AutoPlaceHorizontalGumdrop
-	local GumdropWidth
+	local SideDirection
 	local ForwardOffset
+	local HeightOffset
 	local BlockTypeMode
 	local PlaceDelay
 	local AutoSwitchBack
@@ -26368,6 +26051,7 @@ run(function()
 		end
 
 		local forward = flatForward.Unit
+		-- Roblox座標系での水平右ベクトル
 		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
 		return root.Position, forward, right
 	end
@@ -26408,36 +26092,63 @@ run(function()
 	end
 
 	local function placeAtWorldPos(worldPos, itemName)
-		if not itemName or not getItem(itemName) then
-			return false
-		end
+		if not itemName then return false end
+		local itemData, slot = getItem(itemName)
+		if not itemData then return false end
 
 		local snapped = snapToGrid(worldPos)
 		if getPlacedBlock(snapped) then
 			return true
 		end
 
-		local placed = false
-		if type(bedwars.placeBlock) == 'function' then
-			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
-			placed = ok and (res ~= false)
+		local blockPos = bedwars.BlockController and bedwars.BlockController:getBlockPosition(snapped)
+		if not blockPos then return false end
+
+		-- 1. 手持ち/ホットバー同期
+		if itemData.tool then
+			pcall(switchItem, itemData.tool, 0.02)
+		elseif type(slot) == 'number' then
+			pcall(hotbarSwitch, slot)
 		end
 
-		if not placed and store.blockPlacer and bedwars.BlockController then
+		-- 2. BlockPlacer 経由
+		if store.blockPlacer then
 			local prevType = store.blockPlacer.blockType
 			store.blockPlacer.blockType = itemName
 			local ok, res = pcall(function()
-				local blockPos = bedwars.BlockController:getBlockPosition(snapped)
 				return store.blockPlacer:placeBlock(blockPos)
 			end)
 			store.blockPlacer.blockType = prevType
-			placed = ok and (res ~= false)
+			if ok and res ~= false then
+				return true
+			end
 		end
 
-		return placed
+		-- 3. bedwars.placeBlock 経由
+		if type(bedwars.placeBlock) == 'function' then
+			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
+			if ok and res ~= false then
+				return true
+			end
+		end
+
+		-- 4. リモート直接フォールバック
+		local placeRemote = getNetRemote('PlaceBlock', false)
+		if placeRemote and placeRemote:IsA('RemoteFunction') then
+			local ok = pcall(function()
+				placeRemote:InvokeServer({
+					blockType = itemName,
+					blockData = 0,
+					position = blockPos
+				})
+			end)
+			if ok then return true end
+		end
+
+		return false
 	end
 
-	local function executeHorizontalGumdrop()
+	local function executeFrontGumdrop()
 		if not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
 			return
 		end
@@ -26449,33 +26160,32 @@ run(function()
 		local supportBlock = findSupportBlock()
 		local gumdropItem = getItem(GUMDROP_ITEM) and GUMDROP_ITEM or nil
 
-		local frontDistance = (ForwardOffset and ForwardOffset.Value or 1) * BLOCK_SIZE
-		local basePos = Vector3.new(origin.X, origin.Y - BLOCK_SIZE, origin.Z) + forward * frontDistance
+		local frontDist = (ForwardOffset and ForwardOffset.Value or 1) * BLOCK_SIZE
+		local yOffset = (HeightOffset and HeightOffset.Value or 0) * BLOCK_SIZE
+		local sideSign = (SideDirection and SideDirection.Value == 'Left') and -1 or 1
 
-		-- 1. 自分の目の前にブロックを1つ設置
+		-- 画像の配置：正面のブロックの横（デフォルトは右隣）に Gumdrop を1つ
+		local blockPos = Vector3.new(origin.X, origin.Y + yOffset, origin.Z) + forward * frontDist
+		local gumdropPos = blockPos + (right * (sideSign * BLOCK_SIZE))
+
+		-- 1. 正面にブロックを1つ設置
 		if supportBlock then
-			placeAtWorldPos(basePos, supportBlock)
+			placeAtWorldPos(blockPos, supportBlock)
 			if PlaceDelay and PlaceDelay.Value > 0 then
 				task.wait(PlaceDelay.Value)
 			end
+		else
+			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
 		end
 
-		-- 2. 向いている方向に向かって横（左右）に Gumdrop を設置
+		-- 2. その横（画像通り右隣）に Gumdrop を1つ設置
 		if gumdropItem then
-			local halfSpan = math.max(0, math.floor((GumdropWidth and GumdropWidth.Value or 3) / 2))
-			for offset = -halfSpan, halfSpan do
-				if not AutoPlaceHorizontalGumdrop.Enabled then break end
-				local targetPos = basePos + (right * (offset * BLOCK_SIZE))
-				placeAtWorldPos(targetPos, gumdropItem)
-				if PlaceDelay and PlaceDelay.Value > 0 then
-					task.wait(PlaceDelay.Value)
-				end
-			end
+			placeAtWorldPos(gumdropPos, gumdropItem)
 		else
 			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
 		end
 
-		-- 3. 元の手持ちアイテムへ戻す（任意）
+		-- 3. 元の手持ちアイテムへ戻す
 		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
 			pcall(switchItem, previousHand, 0)
 		end
@@ -26488,15 +26198,20 @@ run(function()
 				local alive = newRun(AutoPlaceHorizontalGumdrop)
 				task.spawn(function()
 					if not alive() then return end
-					executeHorizontalGumdrop()
-					-- ワンショット実行後に自動でトグルを戻す（再押下で再実行可能）
+					executeFrontGumdrop()
 					if AutoPlaceHorizontalGumdrop.Enabled then
 						AutoPlaceHorizontalGumdrop:Toggle(false)
 					end
 				end)
 			end
 		end,
-		Tooltip = 'places one block in front of you and lays gumdrops horizontally along your facing direction'
+		Tooltip = 'places one block in front of you and one gumdrop beside it like the reference image'
+	})
+
+	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Gumdrop Side',
+		List = {'Right', 'Left'},
+		Default = 'Right'
 	})
 
 	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
@@ -26509,13 +26224,13 @@ run(function()
 		end
 	})
 
-	GumdropWidth = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Horizontal Width',
-		Min = 1,
-		Max = 7,
-		Default = 3,
+	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Height Offset',
+		Min = -2,
+		Max = 2,
+		Default = 0,
 		Suffix = function(val)
-			return val == 1 and 'gumdrop' or 'gumdrops'
+			return val == 1 and 'block' or 'blocks'
 		end
 	})
 
@@ -26529,7 +26244,7 @@ run(function()
 		Name = 'Place Delay',
 		Min = 0,
 		Max = 0.25,
-		Default = 0.03,
+		Default = 0.04,
 		Decimal = 100,
 		Suffix = 's'
 	})
