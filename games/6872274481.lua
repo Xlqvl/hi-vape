@@ -26845,7 +26845,6 @@ local function initAutoPlaceHorizontalGumdrop()
 	local PlaceDelay
 	local AutoSwitchBack
 	local YellowPreviewToggle
-	local DebugLogToggle
 
 	local function getHorizontalBasis()
 		local char = entitylib and entitylib.character
@@ -26913,9 +26912,20 @@ local function initAutoPlaceHorizontalGumdrop()
 		return nil
 	end
 
+	local function equipItem(itemName)
+		local itemData, slot = getItem(itemName)
+		if not itemData then return false end
+		if itemData.tool then
+			pcall(switchItem, itemData.tool, 0.03)
+		elseif type(slot) == 'number' then
+			pcall(hotbarSwitch, slot)
+		end
+		return true
+	end
+
 	local function tintGumdropYellow(targetWorldPos, towardBlockDir)
 		if not (YellowPreviewToggle and YellowPreviewToggle.Enabled) then return end
-		task.delay(0.06, function()
+		task.delay(0.08, function()
 			pcall(function()
 				for _, rootObj in ipairs({workspace:FindFirstChild('Map'), workspace}) do
 					if not rootObj then continue end
@@ -26942,111 +26952,58 @@ local function initAutoPlaceHorizontalGumdrop()
 		end)
 	end
 
-	local function raycastBlockFace(anchorGrid, outwardNormal)
-		local anchorCenter = anchorGrid * BLOCK_SIZE
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.FilterDescendantsInstances = {lplr and lplr.Character}
-
-		-- 隣接位置からアンカーブロックの側面へレイを飛ばし、ヒット位置と法線を取得
-		local probeOrigin = anchorCenter + (outwardNormal * (BLOCK_SIZE * 0.95))
-		local result = workspace:Raycast(probeOrigin, -outwardNormal * (BLOCK_SIZE * 1.2), params)
-		if result then
-			return result.Position, result.Normal, result.Instance
-		end
-		return anchorCenter + (outwardNormal * (BLOCK_SIZE * 0.5)), -outwardNormal, nil
-	end
-
-	local function equipItem(itemName)
-		local itemData, slot = getItem(itemName)
-		if not itemData then return false end
-		if itemData.tool then
-			pcall(switchItem, itemData.tool, 0.02)
-		elseif type(slot) == 'number' then
-			pcall(hotbarSwitch, slot)
-		end
-		return true
-	end
-
-	local function placeSupportBlock(anchorGrid, placeGrid, outwardNormal, itemName)
+	-- 必ず「空きグリッド（placeGrid）」に1回だけ置く（anchorGrid と同座標には置かない）
+	local function placeSingleItem(placeGrid, itemName, normalId, towardBlockDir, isGumdrop)
 		if not equipItem(itemName) then return false end
 		local worldPos = placeGrid * BLOCK_SIZE
-		if store and store.blockPlacer then
-			local prevType = store.blockPlacer.blockType
-			store.blockPlacer.blockType = itemName
-			local ok, res = pcall(function()
-				return type(store.blockPlacer.placeBlock) == 'function' and store.blockPlacer:placeBlock(placeGrid) or false
-			end)
-			store.blockPlacer.blockType = prevType
-			if ok and res ~= false then return true end
-		end
-		if bedwars and type(bedwars.placeBlock) == 'function' then
-			local ok, res = pcall(bedwars.placeBlock, worldPos, itemName)
-			if ok and res ~= false then return true end
-		end
-		return false
-	end
 
-	local function placeGumdropOnFace(anchorGrid, outwardNormal)
-		if not equipItem(GUMDROP_ITEM) then return false end
-
-		local hitPos, hitNormal, hitInst = raycastBlockFace(anchorGrid, outwardNormal)
-		local normalId = vectorToNormalId(hitNormal)
-		local placeGrid = anchorGrid + outwardNormal
-
-		if DebugLogToggle and DebugLogToggle.Enabled then
-			print('[GumdropDebug]', 'anchor=', anchorGrid, 'placeGrid=', placeGrid, 'hitNormal=', hitNormal, 'normalId=', normalId, 'hitInst=', hitInst)
-		end
-
-		-- 1. BlockPlacer 経由（hitPos / normalId を反映）
+		-- 1. store.blockPlacer（元の参考コードに最も近い標準呼び出し）
 		if store and store.blockPlacer then
 			local prevType = store.blockPlacer.blockType
 			local prevNormal = store.blockPlacer.normal
-			store.blockPlacer.blockType = GUMDROP_ITEM
-			store.blockPlacer.normal = normalId
+			store.blockPlacer.blockType = itemName
+			if normalId then
+				store.blockPlacer.normal = normalId
+			end
+
 			local ok, res = pcall(function()
 				if type(store.blockPlacer.placeBlock) == 'function' then
-					return store.blockPlacer:placeBlock(placeGrid, normalId, hitPos)
+					return store.blockPlacer:placeBlock(placeGrid)
 				end
 				return false
 			end)
+
 			store.blockPlacer.blockType = prevType
 			store.blockPlacer.normal = prevNormal
 			if ok and res ~= false then
-				tintGumdropYellow(hitPos, hitNormal)
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
 				return true
 			end
 		end
 
-		-- 2. PlaceBlock リモートへ anchor / hitPos / normal を渡す
+		-- 2. bedwars.placeBlock（ワールド座標指定）
+		if bedwars and type(bedwars.placeBlock) == 'function' then
+			local ok, res = pcall(bedwars.placeBlock, worldPos, itemName)
+			if ok and res ~= false then
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
+				return true
+			end
+		end
+
+		-- 3. PlaceBlock リモート（1回のみ）
 		local placeRemote = type(getNetRemote) == 'function' and getNetRemote('PlaceBlock', false) or nil
 		if placeRemote and placeRemote:IsA('RemoteFunction') then
-			local payloads = {
-				{
-					blockType = GUMDROP_ITEM,
-					blockData = 0,
-					position = anchorGrid,
-					blockPosition = anchorGrid,
-					normal = normalId,
-					blockNormal = hitNormal,
-					hitPosition = hitPos,
-				},
-				{
-					blockType = GUMDROP_ITEM,
-					blockData = 0,
-					position = placeGrid,
-					blockPosition = placeGrid,
-					normal = normalId,
-					blockNormal = hitNormal,
-					hitPosition = hitPos,
-				},
-			}
-			for _, payload in ipairs(payloads) do
-				local ok, res = pcall(placeRemote.InvokeServer, placeRemote, payload)
-				if ok and res ~= false then
-					tintGumdropYellow(hitPos, hitNormal)
-					return true
-				end
+			local ok, res = pcall(placeRemote.InvokeServer, placeRemote, {
+				blockType = itemName,
+				blockData = 0,
+				position = placeGrid,
+				blockPosition = placeGrid,
+				blockNormal = towardBlockDir,
+				normal = normalId,
+			})
+			if ok and res ~= false then
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
+				return true
 			end
 		end
 
@@ -27074,25 +27031,32 @@ local function initAutoPlaceHorizontalGumdrop()
 		local fwdGrid = Vector3.new(stepX, 0, stepZ)
 		local rightGrid = Vector3.new(-stepZ, 0, stepX)
 
+		-- 1. 正面に土台ブロックを1つ設置
 		local supportGrid = baseGrid + (fwdGrid * frontBlocks)
 		if supportBlock then
-			placeSupportBlock(baseGrid, supportGrid, fwdGrid, supportBlock)
+			placeSingleItem(supportGrid, supportBlock, vectorToNormalId(-fwdGrid), -fwdGrid, false)
 			if PlaceDelay and PlaceDelay.Value > 0 then task.wait(PlaceDelay.Value) end
 		else
 			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
 		end
 
+		-- 2. 土台ブロックの「隣（空きグリッド）」に Gumdrop を設置し、土台ブロック側へ法線を向ける
 		local outwardNormal = fwdGrid
 		if sideMode == 'Right' then outwardNormal = rightGrid
 		elseif sideMode == 'Left' then outwardNormal = -rightGrid
 		elseif sideMode == 'Back' then outwardNormal = -fwdGrid end
 
+		local gumdropGrid = supportGrid + outwardNormal
+		local towardBlockDir = -outwardNormal
+		local normalId = vectorToNormalId(towardBlockDir)
+
 		if gumdropItem then
-			placeGumdropOnFace(supportGrid, outwardNormal)
+			placeSingleItem(gumdropGrid, gumdropItem, normalId, towardBlockDir, true)
 		else
 			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
 		end
 
+		-- 3. 元の手持ちアイテムへ戻す
 		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
 			pcall(switchItem, previousHand, 0)
 		end
@@ -27111,7 +27075,7 @@ local function initAutoPlaceHorizontalGumdrop()
 				end
 			end)
 		end,
-		Tooltip = 'raycasts the support block face and attempts to attach gumdrop horizontally',
+		Tooltip = 'places a support block and a gumdrop adjacent to it with normal aimed at the block',
 	})
 
 	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Gumdrop Side', List = {'Front', 'Right', 'Left', 'Back'}, Default = 'Front'})
@@ -27121,7 +27085,6 @@ local function initAutoPlaceHorizontalGumdrop()
 	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0, Max = 0.25, Default = 0.04, Decimal = 100, Suffix = 's'})
 	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Switch Back', Default = true, Tooltip = 'restores your previous held item after placing'})
 	YellowPreviewToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Yellow Preview', Default = false, Tooltip = 'optional client tint for nearby gumdrop'})
-	DebugLogToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Debug Log', Default = true, Tooltip = 'prints raycast and placement arguments to console'})
 end
 
 if type(run) == 'function' then
