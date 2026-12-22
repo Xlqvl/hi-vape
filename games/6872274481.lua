@@ -26829,32 +26829,52 @@ run(function()
 	})
 end)
 run(function()
-	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
-	local placedCooldown = {}
-	local lastPlaceTime = 0
+	local cats = vape and vape.Categories
+	local kitCategory = cats and (
+		cats.Kit
+		or cats.Kits
+		or cats.Utility
+		or cats.World
+	)
+	if not kitCategory then return end
 
-	local function getKitCategory()
-		local cats = vape and vape.Categories
-		if not cats then return nil end
-		return cats.Kit or cats.Kits or cats.World or cats.Blatant
-	end
+	local AutoPlaceHorizontalGumdrop
+	local SideDirection
+	local ForwardOffset
+	local HeightOffset
+	local BlockTypeMode
+	local PlaceDelay
+	local AutoSwitchBack
+
+	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
+	local BLOCK_SIZE = 3
 
 	local function getHorizontalBasis()
-		local root = entitylib and entitylib.character and entitylib.character.RootPart
-		if not root then return nil end
+		if not entitylib or not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
+			return nil
+		end
 
-		local lookSource = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
-		local forward = Vector3.new(lookSource.X, 0, lookSource.Z)
-		if forward.Magnitude < 0.001 then
-			forward = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+		local root = entitylib.character.RootPart
+		local camLook = gameCamera and gameCamera.CFrame.LookVector or root.CFrame.LookVector
+		local flatForward = Vector3.new(camLook.X, 0, camLook.Z)
+		if flatForward.Magnitude < 1e-3 then
+			local rootLook = root.CFrame.LookVector
+			flatForward = Vector3.new(rootLook.X, 0, rootLook.Z)
 		end
-		if forward.Magnitude < 0.001 then
-			forward = Vector3.new(0, 0, -1)
+		if flatForward.Magnitude < 1e-3 then
+			flatForward = Vector3.new(0, 0, -1)
 		end
-		forward = forward.Unit
+
+		local forward = flatForward.Unit
 		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
-
 		return root.Position, forward, right
+	end
+
+	local function snapToGrid(pos)
+		if bedwars and bedwars.BlockController and bedwars.BlockController.getBlockPosition then
+			return bedwars.BlockController:getBlockPosition(pos) * BLOCK_SIZE
+		end
+		return roundPos(pos)
 	end
 
 	local function vectorToNormalId(vec)
@@ -26864,94 +26884,100 @@ run(function()
 		return vec.Z >= 0 and Enum.NormalId.Back or Enum.NormalId.Front
 	end
 
-	local function findGumdropItem()
-		if type(getItem) == 'function' then
-			local item, slot = getItem(GUMDROP_ITEM)
-			if item then return item, slot end
-		end
-		local inv = store and store.inventory and store.inventory.inventory and store.inventory.inventory.items
-		if type(inv) == 'table' then
-			for slot, item in pairs(inv) do
-				if type(item) == 'table' and tostring(item.itemType):find('gumdrop') then
-					return item, slot
+	local function findSupportBlock()
+		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' then
+			if store and store.hand and store.hand.tool and store.hand.tool.Name ~= GUMDROP_ITEM then
+				local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[store.hand.tool.Name]
+				if meta and meta.block and getItem(store.hand.tool.Name) then
+					return store.hand.tool.Name
 				end
 			end
 		end
-		return nil, nil
+
+		local wool = type(getWool) == 'function' and getWool() or nil
+		if wool and getItem(wool) then
+			return wool
+		end
+
+		for _, item in invItems() do
+			local itemType = item.itemType
+			if itemType and itemType ~= GUMDROP_ITEM then
+				local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[itemType]
+				if meta and meta.block then
+					return itemType
+				end
+			end
+		end
+
+		return nil
 	end
 
-	local function tryEnsureGumdropEquipped(autoSwitch)
-		local item = findGumdropItem()
-		if not item then return false end
+	-- anchorGridPos: 張り付け元となるブロックのグリッド座標
+	-- placeGridPos: 設置先グリッド座標
+	-- faceNormal: ブロックからGumdropへ向かう法線（= Gumdropをブロックへ向けて置く側）
+	local function placeAtGridPos(anchorGridPos, placeGridPos, faceNormal, itemName)
+		if not itemName then return false end
+		local itemData, slot = getItem(itemName)
+		if not itemData then return false end
 
-		local hand = lplr and lplr.Character and lplr.Character:FindFirstChild('HandInvItem')
-		local currentTool = hand and hand.Value
-		if currentTool and tostring(currentTool.Name):find('gumdrop') then
+		local snapped = placeGridPos * BLOCK_SIZE
+		if type(getPlacedBlock) == 'function' and getPlacedBlock(snapped) then
 			return true
 		end
 
-		if not autoSwitch then return false end
+		local normalId = vectorToNormalId(faceNormal)
 
-		if type(getHotbar) == 'function' and item.tool and type(hotbarSwitch) == 'function' then
-			local hotbarSlot = getHotbar(item.tool)
-			if hotbarSlot ~= nil then
-				hotbarSwitch(hotbarSlot)
-			end
+		-- 1. 手持ち/ホットバー同期
+		if itemData.tool then
+			pcall(switchItem, itemData.tool, 0.02)
+		elseif type(slot) == 'number' then
+			pcall(hotbarSwitch, slot)
 		end
 
-		if item.tool and type(switchItem) == 'function' then
-			pcall(switchItem, item.tool, 0.03)
-		end
+		-- 2. BlockPlacer 経由（法線・向きを反映）
+		if store and store.blockPlacer then
+			local prevType = store.blockPlacer.blockType
+			local prevNormal = store.blockPlacer.normal
+			store.blockPlacer.blockType = itemName
+			store.blockPlacer.normal = normalId
 
-		return true
-	end
-
-	local function placeHorizontalGumdropAt(anchorBlockPos, placePos, normalVec)
-		local normalId = vectorToNormalId(normalVec)
-		local item = findGumdropItem()
-		local itemType = (item and item.itemType) or GUMDROP_ITEM
-
-		if store and store.blockPlacer and bedwars and bedwars.BlockController then
-			local ok = pcall(function()
-				store.blockPlacer.blockType = itemType
+			local ok, res = pcall(function()
 				if type(store.blockPlacer.placeBlock) == 'function' then
-					local oldNormal = store.blockPlacer.normal
-					store.blockPlacer.normal = normalId
-					store.blockPlacer:placeBlock(placePos)
-					store.blockPlacer.normal = oldNormal
+					return store.blockPlacer:placeBlock(placeGridPos)
 				end
+				return false
 			end)
-			if ok then
-				pcall(function()
-					local net = type(getNetManaged) == 'function' and getNetManaged(false) or nil
-					local remote = net and (net:FindFirstChild('PlaceBlock') or net:FindFirstChild('PlaceBlockEvent'))
-					local payload = {
-						blockType = itemType,
-						blockPosition = placePos,
-						blockNormal = normalVec,
-						hitNormal = normalVec,
-					}
-					if remote and remote:IsA('RemoteFunction') then
-						remote:InvokeServer(payload)
-					elseif remote and remote:IsA('RemoteEvent') then
-						remote:FireServer(payload)
-					end
-				end)
+
+			store.blockPlacer.blockType = prevType
+			store.blockPlacer.normal = prevNormal
+			if ok and res ~= false then
 				return true
 			end
 		end
 
+		-- 3. bedwars.placeBlock 経由
 		if bedwars and type(bedwars.placeBlock) == 'function' then
-			local ok = pcall(bedwars.placeBlock, placePos * 3, itemType)
-			if ok then return true end
+			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
+			if ok and res ~= false then
+				return true
+			end
 		end
 
-		if anchorBlockPos and bedwars and bedwars.BlockEngine and type(bedwars.BlockEngine.placeBlock) == 'function' then
+		-- 4. リモート直接フォールバック（ブロック側面への張り付け・向きの明示）
+		local placeRemote = type(getNetRemote) == 'function' and getNetRemote('PlaceBlock', false) or nil
+		if placeRemote and placeRemote:IsA('RemoteFunction') then
+			local payload = {
+				blockType = itemName,
+				blockData = 0,
+				position = placeGridPos,
+				blockPosition = placeGridPos,
+				anchorPosition = anchorGridPos,
+				blockNormal = faceNormal,
+				hitNormal = faceNormal,
+				normalId = normalId,
+			}
 			local ok = pcall(function()
-				bedwars.BlockEngine:placeBlock(placePos, itemType, {
-					blockNormal = normalVec,
-					normalId = normalId,
-				})
+				placeRemote:InvokeServer(payload)
 			end)
 			if ok then return true end
 		end
@@ -26959,96 +26985,137 @@ run(function()
 		return false
 	end
 
-	local category = getKitCategory()
-	if not category then
-		warn('[AutoPlaceHorizontal Gumdrop] Kit category not found')
-		return
+	local function executeFrontGumdrop()
+		if not entitylib or not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
+			return
+		end
+
+		local origin, forward, right = getHorizontalBasis()
+		if not origin then return end
+
+		local previousHand = store and store.hand and store.hand.tool
+		local supportBlock = findSupportBlock()
+		local gumdropItem = getItem(GUMDROP_ITEM) and GUMDROP_ITEM or nil
+
+		local frontBlocks = math.max(1, math.round((ForwardOffset and ForwardOffset.Value) or 1))
+		local yBlocks = math.round((HeightOffset and HeightOffset.Value) or 0)
+		local sideMode = (SideDirection and SideDirection.Value) or 'Front'
+
+		local baseGrid = bedwars.BlockController and bedwars.BlockController:getBlockPosition(
+			Vector3.new(origin.X, origin.Y + yBlocks * BLOCK_SIZE, origin.Z)
+		)
+		if not baseGrid then
+			baseGrid = snapToGrid(Vector3.new(origin.X, origin.Y + yBlocks * BLOCK_SIZE, origin.Z)) / BLOCK_SIZE
+		end
+
+		local stepX = math.round(forward.X)
+		local stepZ = math.round(forward.Z)
+		if stepX == 0 and stepZ == 0 then
+			stepZ = forward.Z >= 0 and 1 or -1
+		end
+		local fwdGrid = Vector3.new(stepX, 0, stepZ)
+		local rightGrid = Vector3.new(-stepZ, 0, stepX)
+
+		-- 1. 正面に土台ブロックを1つ設置
+		local supportGridPos = baseGrid + (fwdGrid * frontBlocks)
+		if supportBlock then
+			placeAtGridPos(baseGrid, supportGridPos, fwdGrid, supportBlock)
+			if PlaceDelay and PlaceDelay.Value > 0 then
+				task.wait(PlaceDelay.Value)
+			end
+		else
+			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
+		end
+
+		-- 2. Gumdrop をブロックに張り付けた状態（かつブロックへ向けて置く）で配置
+		local gumdropGridPos
+		local gumdropNormal
+		if sideMode == 'Right' then
+			gumdropNormal = rightGrid
+			gumdropGridPos = supportGridPos + rightGrid
+		elseif sideMode == 'Left' then
+			gumdropNormal = -rightGrid
+			gumdropGridPos = supportGridPos - rightGrid
+		else
+			-- Front: 正面ブロックのさらに前側面へ張り付け、プレイヤー側/ブロック側へ向ける
+			gumdropNormal = fwdGrid
+			gumdropGridPos = supportGridPos + fwdGrid
+		end
+
+		if gumdropItem then
+			placeAtGridPos(supportGridPos, gumdropGridPos, gumdropNormal, gumdropItem)
+		else
+			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
+		end
+
+		-- 3. 元の手持ちアイテムへ戻す
+		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
+			pcall(switchItem, previousHand, 0)
+		end
 	end
 
-	local AutoPlaceHorizontalGumdrop
-	local ForwardToggle
-	local BackwardToggle
-	local RightToggle
-	local LeftToggle
-	local AutoSwitchToggle
-	local DelaySlider
-	local RangeSlider
-
-	AutoPlaceHorizontalGumdrop = category:CreateModule({
-		Name = 'AutoPlaceHorizontal Gumdrop',
+	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
+		Name = 'auto place horizontal gumdrop',
 		Function = function(callback)
-			if not callback then
-				table.clear(placedCooldown)
-				return
-			end
-
-			local alive = newRun(AutoPlaceHorizontalGumdrop)
-			table.clear(placedCooldown)
-			lastPlaceTime = 0
-
-			AutoPlaceHorizontalGumdrop:Clean(runService.Heartbeat:Connect(function()
-				if not alive() then return end
-				if not (entitylib and entitylib.isAlive and entitylib.character and entitylib.character.RootPart) then return end
-				if not (bedwars and bedwars.BlockController and bedwars.BlockController.getStore) then return end
-
-				local now = os.clock()
-				local delaySec = (DelaySlider and DelaySlider.Value) or 0.12
-				if now - lastPlaceTime < delaySec then return end
-
-				local origin, forward, right = getHorizontalBasis()
-				if not origin then return end
-
-				local blockStore = bedwars.BlockController:getStore()
-				local maxDist = (RangeSlider and RangeSlider.Value) or 12
-				local baseGrid = bedwars.BlockController:getBlockPosition(origin - Vector3.new(0, 1.5, 0))
-
-				local dirs = {}
-				if ForwardToggle and ForwardToggle.Enabled then table.insert(dirs, forward) end
-				if BackwardToggle and BackwardToggle.Enabled then table.insert(dirs, -forward) end
-				if RightToggle and RightToggle.Enabled then table.insert(dirs, right) end
-				if LeftToggle and LeftToggle.Enabled then table.insert(dirs, -right) end
-
-				for _, yOff in ipairs({0, 1}) do
-					for _, dirVec in ipairs(dirs) do
-						local stepX = math.round(dirVec.X)
-						local stepZ = math.round(dirVec.Z)
-						if stepX == 0 and stepZ == 0 then
-							if math.abs(dirVec.X) >= math.abs(dirVec.Z) then
-								stepX = dirVec.X >= 0 and 1 or -1
-							else
-								stepZ = dirVec.Z >= 0 and 1 or -1
-							end
-						end
-
-						local anchorPos = Vector3.new(baseGrid.X + stepX, baseGrid.Y + yOff, baseGrid.Z + stepZ)
-						local anchorBlock = (anchorPos * 3 - origin).Magnitude <= maxDist and blockStore:getBlockAt(anchorPos) or nil
-						if anchorBlock then
-							local placePos = Vector3.new(anchorPos.X + stepX, anchorPos.Y, anchorPos.Z + stepZ)
-							local normalVec = Vector3.new(stepX, 0, stepZ)
-							local key = string.format('%d,%d,%d:%d,%d', placePos.X, placePos.Y, placePos.Z, stepX, stepZ)
-							local cdUntil = placedCooldown[key]
-							local occupied = blockStore:getBlockAt(placePos) ~= nil
-
-							if (not cdUntil or now >= cdUntil) and (not occupied) and tryEnsureGumdropEquipped(AutoSwitchToggle and AutoSwitchToggle.Enabled) then
-								placedCooldown[key] = now + 1.2
-								lastPlaceTime = now
-								placeHorizontalGumdropAt(anchorPos, placePos, normalVec)
-								return
-							end
-						end
+			if callback then
+				local alive = newRun(AutoPlaceHorizontalGumdrop)
+				task.spawn(function()
+					if not alive() then return end
+					executeFrontGumdrop()
+					if AutoPlaceHorizontalGumdrop.Enabled then
+						AutoPlaceHorizontalGumdrop:Toggle(false)
 					end
-				end
-			end))
+				end)
+			end
 		end,
-		Tooltip = 'Automatically places Gumdrop horizontally on blocks in front, back, right, and left directions',
+		Tooltip = 'places a support block in front and attaches a gumdrop horizontally facing the block'
 	})
 
-	ForwardToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Forward', Default = true, Tooltip = 'Place on the side facing where you are looking'})
-	BackwardToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Back', Default = true, Tooltip = 'Place behind you'})
-	RightToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Right', Default = true, Tooltip = 'Place to your right'})
-	LeftToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Left', Default = true, Tooltip = 'Place to your left'})
-	AutoSwitchToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Auto Switch', Default = true, Tooltip = 'Automatically switches to Gumdrop when placing'})
-	DelaySlider = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0.03, Max = 1, Default = 0.12, Decimal = 100, Suffix = 's'})
-	RangeSlider = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Range', Min = 3, Max = 24, Default = 12, Suffix = function(v) return v == 1 and 'stud' or 'studs' end})
+	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Gumdrop Side',
+		List = {'Front', 'Right', 'Left'},
+		Default = 'Front'
+	})
+
+	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Front Distance',
+		Min = 1,
+		Max = 4,
+		Default = 1,
+		Suffix = function(val)
+			return val == 1 and 'block' or 'blocks'
+		end
+	})
+
+	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Height Offset',
+		Min = -2,
+		Max = 2,
+		Default = 0,
+		Suffix = function(val)
+			return val == 1 and 'block' or 'blocks'
+		end
+	})
+
+	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
+		Name = 'Support Block',
+		List = {'Wool First', 'Hand First'},
+		Default = 'Wool First'
+	})
+
+	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
+		Name = 'Place Delay',
+		Min = 0,
+		Max = 0.25,
+		Default = 0.04,
+		Decimal = 100,
+		Suffix = 's'
+	})
+
+	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Switch Back',
+		Default = true,
+		Tooltip = 'restores your previous held item after placing'
+	})
 end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
