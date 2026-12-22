@@ -26935,7 +26935,6 @@ run(function()
 		local item = findGumdropItem()
 		local itemType = (item and item.itemType) or GUMDROP_ITEM
 
-		-- 1) BlockPlacer 経由（法線プロパティが参照される環境向け）
 		if store and store.blockPlacer and bedwars and bedwars.BlockController then
 			local ok = pcall(function()
 				store.blockPlacer.blockType = itemType
@@ -26947,7 +26946,6 @@ run(function()
 				end
 			end)
 			if ok then
-				-- 2) サーバー側へ明示的に blockNormal / hitNormal を送るフォールバック
 				pcall(function()
 					local net = type(getNetManaged) == 'function' and getNetManaged(false) or nil
 					local remote = net and (net:FindFirstChild('PlaceBlock') or net:FindFirstChild('PlaceBlockEvent'))
@@ -26971,13 +26969,11 @@ run(function()
 			end
 		end
 
-		-- 3) 既存ヘルパー bedwars.placeBlock フォールバック
 		if bedwars and type(bedwars.placeBlock) == 'function' then
 			local ok = pcall(bedwars.placeBlock, placePos * 3, itemType)
 			if ok then return true end
 		end
 
-		-- 4) anchorBlockPos 側の法線指定フォールバック
 		if anchorBlockPos and bedwars and bedwars.BlockEngine and type(bedwars.BlockEngine.placeBlock) == 'function' then
 			local ok = pcall(function()
 				bedwars.BlockEngine:placeBlock(placePos, itemType, {
@@ -27007,4 +27003,94 @@ run(function()
 		end
 		return dirs
 	end
+
+	local category = getKitCategory()
+	if not category then
+		warn('[AutoPlaceHorizontal Gumdrop] Kit category not found')
+		return
+	end
+
+	AutoPlaceHorizontalGumdrop = category:CreateModule({
+		Name = 'AutoPlaceHorizontal Gumdrop',
+		Function = function(callback)
+			if callback then
+				local alive = newRun(AutoPlaceHorizontalGumdrop)
+				table.clear(placedCooldown)
+				lastPlaceTime = 0
+
+				AutoPlaceHorizontalGumdrop:Clean(runService.Heartbeat:Connect(function()
+					if not alive() then return end
+					if not (entitylib and entitylib.isAlive and entitylib.character and entitylib.character.RootPart) then return end
+					if not (bedwars and bedwars.BlockController and bedwars.BlockController.getStore) then return end
+
+					local now = os.clock()
+					local delaySec = (DelaySlider and DelaySlider.Value) or 0.12
+					if now - lastPlaceTime < delaySec then return end
+
+					local origin, forward, right = getHorizontalBasis()
+					if not origin then return end
+
+					local blockStore = bedwars.BlockController:getStore()
+					local maxDist = (RangeSlider and RangeSlider.Value) or 12
+					local dirs = getCandidateDirections(forward, right)
+
+					local baseGrid = bedwars.BlockController:getBlockPosition(origin - Vector3.new(0, 1.5, 0))
+					local yOffsets = {0, 1}
+					local placedThisTick = false
+
+					for _, yOff in ipairs(yOffsets) do
+						if placedThisTick then break end
+						for _, dirInfo in ipairs(dirs) do
+							local dirVec = dirInfo.vec
+							local stepX = math.round(dirVec.X)
+							local stepZ = math.round(dirVec.Z)
+							if stepX == 0 and stepZ == 0 then
+								stepX = math.abs(dirVec.X) >= math.abs(dirVec.Z) and (dirVec.X >= 0 and 1 or -1) or 0
+								stepZ = math.abs(dirVec.Z) > math.abs(dirVec.X) and (dirVec.Z >= 0 and 1 or -1) or 0
+							end
+
+							local anchorPos = Vector3.new(baseGrid.X + stepX, baseGrid.Y + yOff, baseGrid.Z + stepZ)
+							local anchorWorld = anchorPos * 3
+							local anchorBlock = (anchorWorld - origin).Magnitude <= maxDist and blockStore:getBlockAt(anchorPos) or nil
+
+							if anchorBlock then
+								local placePos = Vector3.new(anchorPos.X + stepX, anchorPos.Y, anchorPos.Z + stepZ)
+								local normalVec = Vector3.new(stepX, 0, stepZ)
+								local key = string.format('%d,%d,%d:%d,%d', placePos.X, placePos.Y, placePos.Z, stepX, stepZ)
+
+								local cdUntil = placedCooldown[key]
+								local occupied = blockStore:getBlockAt(placePos) ~= nil
+
+								if (not cdUntil or now >= cdUntil) and (not occupied) and tryEnsureGumdropEquipped() then
+									placedCooldown[key] = now + 1.2
+									lastPlaceTime = now
+									placeHorizontalGumdropAt(anchorPos, placePos, normalVec)
+									placedThisTick = true
+									break
+								end
+							end
+						end
+					end
+				end))
+			else
+				table.clear(placedCooldown)
+			end
+		end,
+		Tooltip = 'Automatically places Gumdrop horizontally on blocks in front, back, right, and left directions'
+	})
+
+	ForwardToggle = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Forward',
+		Default = true,
+		Tooltip = 'Place on the side facing where you are looking'
+	})
+
+	BackwardToggle = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name = 'Back',
+		Default = true,
+		Tooltip = 'Place behind you'
+	})
+
+	RightToggle = AutoPlaceHorizontalGumdrop:CreateToggle({
+		Name =
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
