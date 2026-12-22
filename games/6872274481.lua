@@ -26800,6 +26800,34 @@ run(function()
 				FixRobloxDesync:Toggle()
 				return
 			end
+
+			saved = {}
+			local applied
+			for _, name in NAMES do
+				local before = readFlag(name)
+				local ok = pcall(setflag, name, VALUE)
+				if ok then
+					if before then saved[name] = before end
+					local after = readFlag(name)
+					-- getfflagが無い環境はpcall成功をもって成功扱い
+					if after == nil or after == VALUE then
+						applied = name
+						break
+					end
+				end
+			end
+
+			if applied then
+				notif('FixRobloxDesync', 'success (' .. applied .. ' = ' .. VALUE .. ')', 3, 'info')
+			else
+				saved = nil
+				notif('FixRobloxDesync', 'failed to set ' .. NAMES[1], 5, 'alert')
+				FixRobloxDesync:Toggle()
+			end
+		end,
+		Tooltip = 'sets DFIntS2PhysicsSenderRate to 38000'
+	})
+end)
 local function initAutoPlaceHorizontalGumdrop()
 	local cats = vape and vape.Categories
 	local kitCategory = cats and (cats.Kit or cats.Kits or cats.Utility or cats.World)
