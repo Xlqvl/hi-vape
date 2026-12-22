@@ -26828,15 +26828,14 @@ run(function()
 		Tooltip = 'sets DFIntS2PhysicsSenderRate to 38000'
 	})
 end)
-run(function()
+local function initAutoPlaceHorizontalGumdrop()
 	local cats = vape and vape.Categories
-	local kitCategory = cats and (
-		cats.Kit
-		or cats.Kits
-		or cats.Utility
-		or cats.World
-	)
+	local kitCategory = cats and (cats.Kit or cats.Kits or cats.Utility or cats.World)
 	if not kitCategory then return end
+
+	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
+	local BLOCK_SIZE = 3
+	local YELLOW_COLOR = Color3.fromRGB(255, 220, 45)
 
 	local AutoPlaceHorizontalGumdrop
 	local SideDirection
@@ -26848,36 +26847,30 @@ run(function()
 	local AutoSwitchBack
 	local YellowPreviewToggle
 
-	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
-	local BLOCK_SIZE = 3
-	local YELLOW_COLOR = Color3.fromRGB(255, 220, 45)
-
 	local function getHorizontalBasis()
-		if not entitylib or not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
-			return nil
+		local char = entitylib and entitylib.character
+		local root = entitylib and entitylib.isAlive and char and char.RootPart
+		if not root then return nil end
+
+		local look = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		if flat.Magnitude < 1e-3 then
+			local rlook = root.CFrame.LookVector
+			flat = Vector3.new(rlook.X, 0, rlook.Z)
+		end
+		if flat.Magnitude < 1e-3 then
+			flat = Vector3.new(0, 0, -1)
 		end
 
-		local root = entitylib.character.RootPart
-		local camLook = gameCamera and gameCamera.CFrame.LookVector or root.CFrame.LookVector
-		local flatForward = Vector3.new(camLook.X, 0, camLook.Z)
-		if flatForward.Magnitude < 1e-3 then
-			local rootLook = root.CFrame.LookVector
-			flatForward = Vector3.new(rootLook.X, 0, rootLook.Z)
-		end
-		if flatForward.Magnitude < 1e-3 then
-			flatForward = Vector3.new(0, 0, -1)
-		end
-
-		local forward = flatForward.Unit
+		local forward = flat.Unit
 		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
 		return root.Position, forward, right
 	end
 
 	local function toGridVector(worldPos)
-		if bedwars and bedwars.BlockController and type(bedwars.BlockController.getBlockPosition) == 'function' then
-			local ok, grid = pcall(function()
-				return bedwars.BlockController:getBlockPosition(worldPos)
-			end)
+		local ctrl = bedwars and bedwars.BlockController
+		if ctrl and type(ctrl.getBlockPosition) == 'function' then
+			local ok, grid = pcall(ctrl.getBlockPosition, ctrl, worldPos)
 			if ok and typeof(grid) == 'Vector3' then
 				return Vector3.new(math.round(grid.X), math.round(grid.Y), math.round(grid.Z))
 			end
@@ -26897,12 +26890,11 @@ run(function()
 	end
 
 	local function findSupportBlock()
-		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' then
-			if store and store.hand and store.hand.tool and store.hand.tool.Name ~= GUMDROP_ITEM then
-				local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[store.hand.tool.Name]
-				if meta and meta.block and getItem(store.hand.tool.Name) then
-					return store.hand.tool.Name
-				end
+		local handTool = store and store.hand and store.hand.tool
+		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' and handTool and handTool.Name ~= GUMDROP_ITEM then
+			local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[handTool.Name]
+			if meta and meta.block and getItem(handTool.Name) then
+				return handTool.Name
 			end
 		end
 
@@ -26913,46 +26905,34 @@ run(function()
 
 		for _, item in invItems() do
 			local itemType = item.itemType
-			if itemType and itemType ~= GUMDROP_ITEM then
-				local meta = bedwars and bedwars.ItemMeta and bedwars.ItemMeta[itemType]
-				if meta and meta.block then
-					return itemType
-				end
+			local meta = itemType and bedwars and bedwars.ItemMeta and bedwars.ItemMeta[itemType]
+			if itemType ~= GUMDROP_ITEM and meta and meta.block then
+				return itemType
 			end
 		end
-
 		return nil
 	end
 
 	local function tintGumdropYellow(targetWorldPos, towardBlockDir)
 		if not (YellowPreviewToggle and YellowPreviewToggle.Enabled) then return end
-
 		task.delay(0.05, function()
 			pcall(function()
-				local searchRoots = {workspace:FindFirstChild('Map'), workspace}
-				for _, rootObj in ipairs(searchRoots) do
-					if not rootObj then continue end
-					for _, obj in ipairs(rootObj:GetDescendants()) do
-						local nameLower = obj.Name:lower()
-						if nameLower:find('gumdrop') or nameLower:find('bounce') then
-							local part = obj:IsA('BasePart') and obj or (obj:IsA('Model') and obj.PrimaryPart or nil)
-							if part and (part.Position - targetWorldPos).Magnitude <= BLOCK_SIZE * 2.2 then
-								if obj:IsA('BasePart') then
-									obj.Color = YELLOW_COLOR
-								end
-								for _, child in ipairs(obj:GetDescendants()) do
-									if child:IsA('BasePart') then
-										child.Color = YELLOW_COLOR
+				for _, rootObj in ipairs({workspace:FindFirstChild('Map'), workspace}) do
+					if rootObj then
+						for _, obj in ipairs(rootObj:GetDescendants()) do
+							local n = obj.Name:lower()
+							if n:find('gumdrop') or n:find('bounce') then
+								local part = obj:IsA('BasePart') and obj or (obj:IsA('Model') and obj.PrimaryPart or nil)
+								if part and (part.Position - targetWorldPos).Magnitude <= BLOCK_SIZE * 2.2 then
+									if obj:IsA('BasePart') then obj.Color = YELLOW_COLOR end
+									for _, child in ipairs(obj:GetDescendants()) do
+										if child:IsA('BasePart') then child.Color = YELLOW_COLOR end
 									end
-								end
-								if towardBlockDir and towardBlockDir.Magnitude > 0 then
-									local pivot = obj:IsA('Model') and obj:GetPivot() or part.CFrame
-									local aimPos = pivot.Position + towardBlockDir
-									local aligned = CFrame.lookAt(pivot.Position, aimPos)
-									if obj:IsA('Model') then
-										obj:PivotTo(CFrame.new(pivot.Position) * aligned.Rotation)
-									else
-										part.CFrame = CFrame.new(pivot.Position) * aligned.Rotation
+									if towardBlockDir and towardBlockDir.Magnitude > 0 then
+										local pivot = obj:IsA('Model') and obj:GetPivot() or part.CFrame
+										local aligned = CFrame.lookAt(pivot.Position, pivot.Position + towardBlockDir)
+										local targetCf = CFrame.new(pivot.Position) * aligned.Rotation
+										if obj:IsA('Model') then obj:PivotTo(targetCf) else part.CFrame = targetCf end
 									end
 								end
 							end
@@ -26963,10 +26943,6 @@ run(function()
 		end)
 	end
 
-	-- anchorGrid: 張り付け先ブロックのグリッド座標
-	-- placeGrid: 設置するグリッド座標
-	-- outwardNormal: ブロックから外へ向かう法線（= 相手側の面法線）
-	-- towardBlockDir: Gumdrop が「ブロックの面へ向かう」向き（= -outwardNormal）
 	local function placeAtGridPos(anchorGrid, placeGrid, outwardNormal, itemName, isGumdrop)
 		if not itemName then return false end
 		local itemData, slot = getItem(itemName)
@@ -26974,61 +26950,46 @@ run(function()
 
 		local worldPos = placeGrid * BLOCK_SIZE
 		if type(getPlacedBlock) == 'function' and getPlacedBlock(worldPos) then
-			if isGumdrop then
-				tintGumdropYellow(worldPos, -outwardNormal)
-			end
+			if isGumdrop then tintGumdropYellow(worldPos, -outwardNormal) end
 			return true
 		end
 
 		local towardBlockDir = -outwardNormal
 		local faceNormalId = vectorToNormalId(towardBlockDir)
 
-		-- 1. 手持ち/ホットバー同期
 		if itemData.tool then
 			pcall(switchItem, itemData.tool, 0.02)
 		elseif type(slot) == 'number' then
 			pcall(hotbarSwitch, slot)
 		end
 
-		-- 2. BlockPlacer 経由（ブロック面へ向かう法線を指定）
 		if store and store.blockPlacer then
 			local prevType = store.blockPlacer.blockType
 			local prevNormal = store.blockPlacer.normal
 			store.blockPlacer.blockType = itemName
 			store.blockPlacer.normal = faceNormalId
-
 			local ok, res = pcall(function()
-				if type(store.blockPlacer.placeBlock) == 'function' then
-					return store.blockPlacer:placeBlock(placeGrid)
-				end
-				return false
+				return type(store.blockPlacer.placeBlock) == 'function' and store.blockPlacer:placeBlock(placeGrid) or false
 			end)
-
 			store.blockPlacer.blockType = prevType
 			store.blockPlacer.normal = prevNormal
 			if ok and res ~= false then
-				if isGumdrop then
-					tintGumdropYellow(worldPos, towardBlockDir)
-				end
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
 				return true
 			end
 		end
 
-		-- 3. bedwars.placeBlock 経由
 		if bedwars and type(bedwars.placeBlock) == 'function' then
 			local ok, res = pcall(bedwars.placeBlock, worldPos, itemName)
 			if ok and res ~= false then
-				if isGumdrop then
-					tintGumdropYellow(worldPos, towardBlockDir)
-				end
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
 				return true
 			end
 		end
 
-		-- 4. リモート直接フォールバック
 		local placeRemote = type(getNetRemote) == 'function' and getNetRemote('PlaceBlock', false) or nil
 		if placeRemote and placeRemote:IsA('RemoteFunction') then
-			local payload = {
+			local ok = pcall(placeRemote.InvokeServer, placeRemote, {
 				blockType = itemName,
 				blockData = isGumdrop and 1 or 0,
 				color = isGumdrop and 'yellow' or nil,
@@ -27038,26 +26999,16 @@ run(function()
 				blockNormal = towardBlockDir,
 				hitNormal = towardBlockDir,
 				normalId = faceNormalId,
-			}
-			local ok = pcall(function()
-				placeRemote:InvokeServer(payload)
-			end)
+			})
 			if ok then
-				if isGumdrop then
-					tintGumdropYellow(worldPos, towardBlockDir)
-				end
+				if isGumdrop then tintGumdropYellow(worldPos, towardBlockDir) end
 				return true
 			end
 		end
-
 		return false
 	end
 
 	local function executeFrontGumdrop()
-		if not entitylib or not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
-			return
-		end
-
 		local origin, forward = getHorizontalBasis()
 		if not origin then return end
 
@@ -27071,7 +27022,6 @@ run(function()
 		local attachMode = (AttachMode and AttachMode.Value) or 'Face'
 
 		local baseGrid = toGridVector(Vector3.new(origin.X, origin.Y + yBlocks * BLOCK_SIZE, origin.Z))
-
 		local stepX = math.round(forward.X)
 		local stepZ = math.round(forward.Z)
 		if stepX == 0 and stepZ == 0 then
@@ -27080,38 +27030,26 @@ run(function()
 		local fwdGrid = Vector3.new(stepX, 0, stepZ)
 		local rightGrid = Vector3.new(-stepZ, 0, stepX)
 
-		-- 1. 正面に土台ブロックを1つ設置
 		local supportGrid = baseGrid + (fwdGrid * frontBlocks)
 		if supportBlock then
 			placeAtGridPos(baseGrid, supportGrid, fwdGrid, supportBlock, false)
-			if PlaceDelay and PlaceDelay.Value > 0 then
-				task.wait(PlaceDelay.Value)
-			end
+			if PlaceDelay and PlaceDelay.Value > 0 then task.wait(PlaceDelay.Value) end
 		else
 			notif('auto place horizontal gumdrop', 'support block not found in inventory', 3, 'alert')
 		end
 
-		-- 2. 選択した面に向かって Gumdrop を配置
-		local outwardNormal
-		if sideMode == 'Right' then
-			outwardNormal = rightGrid
-		elseif sideMode == 'Left' then
-			outwardNormal = -rightGrid
-		elseif sideMode == 'Back' then
-			outwardNormal = -fwdGrid
-		else
-			outwardNormal = fwdGrid
-		end
+		local outwardNormal = fwdGrid
+		if sideMode == 'Right' then outwardNormal = rightGrid
+		elseif sideMode == 'Left' then outwardNormal = -rightGrid
+		elseif sideMode == 'Back' then outwardNormal = -fwdGrid end
 
 		local gumdropGrid = (attachMode == 'Face') and supportGrid or (supportGrid + outwardNormal)
-
 		if gumdropItem then
 			placeAtGridPos(supportGrid, gumdropGrid, outwardNormal, gumdropItem, true)
 		else
 			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
 		end
 
-		-- 3. 元の手持ちアイテムへ戻す
 		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
 			pcall(switchItem, previousHand, 0)
 		end
@@ -27120,77 +27058,32 @@ run(function()
 	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
 		Name = 'auto place horizontal gumdrop',
 		Function = function(callback)
-			if callback then
-				local alive = newRun(AutoPlaceHorizontalGumdrop)
-				task.spawn(function()
-					if not alive() then return end
-					executeFrontGumdrop()
-					if AutoPlaceHorizontalGumdrop.Enabled then
-						AutoPlaceHorizontalGumdrop:Toggle(false)
-					end
-				end)
-			end
+			if not callback then return end
+			local alive = newRun(AutoPlaceHorizontalGumdrop)
+			task.spawn(function()
+				if not alive() then return end
+				executeFrontGumdrop()
+				if AutoPlaceHorizontalGumdrop.Enabled then
+					AutoPlaceHorizontalGumdrop:Toggle(false)
+				end
+			end)
 		end,
-		Tooltip = 'places a support block and aims a gumdrop directly at its face'
+		Tooltip = 'places a support block and aims a gumdrop directly at its face',
 	})
 
-	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Gumdrop Side',
-		List = {'Front', 'Right', 'Left', 'Back'},
-		Default = 'Front'
-	})
+	SideDirection = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Gumdrop Side', List = {'Front', 'Right', 'Left', 'Back'}, Default = 'Front'})
+	AttachMode = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Attach Mode', List = {'Face', 'Edge'}, Default = 'Face'})
+	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Front Distance', Min = 1, Max = 4, Default = 1, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
+	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Height Offset', Min = -2, Max = 2, Default = 0, Suffix = function(v) return v == 1 and 'block' or 'blocks' end})
+	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({Name = 'Support Block', List = {'Wool First', 'Hand First'}, Default = 'Wool First'})
+	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({Name = 'Place Delay', Min = 0, Max = 0.25, Default = 0.04, Decimal = 100, Suffix = 's'})
+	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Switch Back', Default = true, Tooltip = 'restores your previous held item after placing'})
+	YellowPreviewToggle = AutoPlaceHorizontalGumdrop:CreateToggle({Name = 'Yellow Preview', Default = true, Tooltip = 'tints nearby gumdrop yellow and aims it toward the block face'})
+end
 
-	AttachMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Attach Mode',
-		List = {'Face', 'Edge'},
-		Default = 'Face'
-	})
-
-	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Front Distance',
-		Min = 1,
-		Max = 4,
-		Default = 1,
-		Suffix = function(val)
-			return val == 1 and 'block' or 'blocks'
-		end
-	})
-
-	HeightOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Height Offset',
-		Min = -2,
-		Max = 2,
-		Default = 0,
-		Suffix = function(val)
-			return val == 1 and 'block' or 'blocks'
-		end
-	})
-
-	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Support Block',
-		List = {'Wool First', 'Hand First'},
-		Default = 'Wool First'
-	})
-
-	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Place Delay',
-		Min = 0,
-		Max = 0.25,
-		Default = 0.04,
-		Decimal = 100,
-		Suffix = 's'
-	})
-
-	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
-		Name = 'Switch Back',
-		Default = true,
-		Tooltip = 'restores your previous held item after placing'
-	})
-
-	YellowPreviewToggle = AutoPlaceHorizontalGumdrop:CreateToggle({
-		Name = 'Yellow Preview',
-		Default = true,
-		Tooltip = 'tints nearby gumdrop yellow and aims it toward the block face'
-	})
-end)
+if type(run) == 'function' then
+	run(initAutoPlaceHorizontalGumdrop)
+else
+	initAutoPlaceHorizontalGumdrop()
+end
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
