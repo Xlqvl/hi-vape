@@ -28995,51 +28995,192 @@ run(function()
 	})
 end)
 run(function()
-	local function getOrCreateKitCategory()
+	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
+	local BLOCK_SIZE = 3
+
+	local function getKitCategory()
 		if vape.Categories then
-			for key, category in pairs(vape.Categories) do
-				if tostring(key):lower() == 'kit' then
-					return category
-				end
-				if type(category) == 'table' and tostring(category.Name):lower() == 'kit' then
-					return category
+			for k, cat in pairs(vape.Categories) do
+				if tostring(k):lower() == 'kit' or (type(cat) == 'table' and tostring(cat.Name):lower() == 'kit') then
+					return cat
 				end
 			end
 		end
-
 		if vape.CreateCategory then
-			local ok, cat = pcall(function()
-				return vape:CreateCategory('Kit', 'kit')
-			end)
-			if ok and cat then
-				return cat
-			end
-
-			ok, cat = pcall(function()
-				return vape:CreateCategory({ Name = 'Kit', Icon = 'kit' })
-			end)
-			if ok and cat then
-				return cat
-			end
+			local ok, cat = pcall(function() return vape:CreateCategory('Kit', 'kit') end)
+			if ok and cat then return cat end
+			ok, cat = pcall(function() return vape:CreateCategory({ Name = 'Kit', Icon = 'kit' }) end)
+			if ok and cat then return cat end
 		end
-
-		-- 最終フォールバック（UI側が Categories テーブルを参照している場合）
 		return vape.Categories and (vape.Categories.Utility or vape.Categories.World)
 	end
 
-	local kitCategory = getOrCreateKitCategory()
-	if not kitCategory then
-		warn('[place gumdrop] Kit category could not be resolved')
-		return
+	local kitCategory = getKitCategory()
+	if not kitCategory then return end
+
+	local PlaceGumdrop
+	local Interval
+	local DistanceBlocks
+	local HeightOffset
+	local AutoEquip
+	local OnlyWhenMoving
+
+	local function getFacingCardinal()
+		local root = entitylib.isAlive and entitylib.character and entitylib.character.RootPart
+		if not root then
+			return Vector3.new(0, 0, -1), Vector3.zero, false
+		end
+
+		local look = (gameCamera and gameCamera.CFrame.LookVector) or root.CFrame.LookVector
+		local flat = Vector3.new(look.X, 0, look.Z)
+		if flat.Magnitude < 1e-3 then
+			flat = Vector3.new(0, 0, -1)
+		else
+			flat = flat.Unit
+		end
+
+		-- 画像のようにブロックの1面へ綺麗に張り付かせるため、水平4方位へスナップ
+		local normal
+		if math.abs(flat.X) >= math.abs(flat.Z) then
+			normal = Vector3.new(flat.X >= 0 and 1 or -1, 0, 0)
+		else
+			normal = Vector3.new(0, 0, flat.Z >= 0 and 1 or -1)
+		end
+
+		local vel = root.AssemblyLinearVelocity
+		local moving = Vector3.new(vel.X, 0, vel.Z).Magnitude > 1.5
+		return normal, root.Position, moving
 	end
 
-	local PlaceGumdrop = kitCategory:CreateModule({
+	local function toBlockCoord(worldPos)
+		if bedwars.BlockController and bedwars.BlockController.getBlockPosition then
+			return bedwars.BlockController:getBlockPosition(worldPos)
+		end
+		return Vector3.new(
+			math.floor(worldPos.X / BLOCK_SIZE + 0.5),
+			math.floor(worldPos.Y / BLOCK_SIZE + 0.5),
+			math.floor(worldPos.Z / BLOCK_SIZE + 0.5)
+		)
+	end
+
+	local function equipGumdrop()
+		local item = getItem(GUMDROP_ITEM)
+		if not item then return false end
+		if store.hand and store.hand.tool == item.tool then return true end
+
+		local slot = getHotbar(item.tool)
+		if slot ~= nil then
+			hotbarSwitch(slot)
+		end
+		if item.tool then
+			switchItem(item.tool, 0.03)
+		end
+		return true
+	end
+
+	local function tryPlaceGumdrop(anchorBlockCoord, faceNormal)
+		if not getItem(GUMDROP_ITEM) then return false end
+
+		if AutoEquip and AutoEquip.Enabled then
+			equipGumdrop()
+		end
+
+		local targetCoord = anchorBlockCoord + faceNormal
+		local targetWorld = targetCoord * BLOCK_SIZE
+
+		-- すでに同座標に置かれている場合はスキップ
+		if getPlacedBlock and getPlacedBlock(targetWorld) then
+			return false
+		end
+
+		-- 1) bedwars.placeBlock (座標 / 法線対応)
+		if bedwars.placeBlock then
+			local ok, res = pcall(bedwars.placeBlock, targetWorld, GUMDROP_ITEM, faceNormal)
+			if ok and res ~= false then return true end
+
+			ok, res = pcall(bedwars.placeBlock, targetWorld, GUMDROP_ITEM)
+			if ok and res ~= false then return true end
+		end
+
+		-- 2) BlockPlacer フォールバック
+		if store.blockPlacer and store.blockPlacer.placeBlock then
+			local prevType = store.blockPlacer.blockType
+			store.blockPlacer.blockType = GUMDROP_ITEM
+			local ok, res = pcall(store.blockPlacer.placeBlock, store.blockPlacer, targetCoord, faceNormal)
+			if not ok then
+				ok, res = pcall(store.blockPlacer.placeBlock, store.blockPlacer, targetCoord)
+			end
+			store.blockPlacer.blockType = prevType
+			return ok and res ~= false
+		end
+
+		return false
+	end
+
+	PlaceGumdrop = kitCategory:CreateModule({
 		Name = 'place gumdrop',
-		Tooltip = 'places gumdrop 1 block ahead and attaches it to the far/clicked side',
+		Tooltip = 'automatically places gumdrop facing your look direction on the block side',
 		Function = function(callback)
 			if not callback then return end
-			-- ここに配置ロジック（前ターンと同じ）
+
+			task.spawn(function()
+				while PlaceGumdrop.Enabled do
+					local waitTime = (Interval and Interval.Value) or 0.25
+
+					if entitylib.isAlive then
+						local faceNormal, rootPos, moving = getFacingCardinal()
+						if not (OnlyWhenMoving and OnlyWhenMoving.Enabled) or moving then
+							local dist = (DistanceBlocks and DistanceBlocks.Value) or 1
+							local yOff = (HeightOffset and HeightOffset.Value) or -1
+
+							local rootCoord = toBlockCoord(rootPos + Vector3.new(0, yOff * BLOCK_SIZE, 0))
+							-- 基準ブロック（画像の青ブロック相当）の奥側側面に外向き配置
+							local anchorCoord = rootCoord + faceNormal * dist
+							tryPlaceGumdrop(anchorCoord, faceNormal)
+						end
+					end
+
+					task.wait(waitTime)
+				end
+			end)
 		end
+	})
+
+	DistanceBlocks = PlaceGumdrop:CreateSlider({
+		Name = 'Distance',
+		Min = 0,
+		Max = 4,
+		Default = 1,
+		Suffix = function(v) return v == 1 and 'block' or 'blocks' end
+	})
+
+	HeightOffset = PlaceGumdrop:CreateSlider({
+		Name = 'Height Offset',
+		Min = -2,
+		Max = 2,
+		Default = -1,
+		Suffix = ' blk'
+	})
+
+	Interval = PlaceGumdrop:CreateSlider({
+		Name = 'Delay',
+		Min = 0.05,
+		Max = 1.5,
+		Default = 0.25,
+		Decimal = 100,
+		Suffix = 's'
+	})
+
+	OnlyWhenMoving = PlaceGumdrop:CreateToggle({
+		Name = 'Only Moving',
+		Default = false,
+		Tooltip = 'only auto-places while moving'
+	})
+
+	AutoEquip = PlaceGumdrop:CreateToggle({
+		Name = 'Auto Equip',
+		Default = true,
+		Tooltip = 'switches to gumdrop_bounce_pad automatically'
 	})
 end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
