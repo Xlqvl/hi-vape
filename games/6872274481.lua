@@ -28995,208 +28995,192 @@ run(function()
 	})
 end)
 run(function()
-	local kitCategory = vape.Categories.Kit
-		or vape.Categories.Kits
-		or vape.Categories.Utility
-		or vape.Categories.World
 
-	local AutoPlaceHorizontalGumdrop
-	local GumdropWidth
-	local ForwardOffset
-	local BlockTypeMode
-	local PlaceDelay
-	local AutoSwitchBack
+local Players = game:GetService('Players')
 
-	local GUMDROP_ITEM = 'gumdrop_bounce_pad'
-	local BLOCK_SIZE = 3
+local Workspace = game:GetService('Workspace')
 
-	local function getHorizontalBasis()
-		if not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
-			return nil
-		end
+local localPlayer = Players.LocalPlayer
 
-		local root = entitylib.character.RootPart
-		local camLook = gameCamera and gameCamera.CFrame.LookVector or root.CFrame.LookVector
-		local flatForward = Vector3.new(camLook.X, 0, camLook.Z)
-		if flatForward.Magnitude < 1e-3 then
-			local rootLook = root.CFrame.LookVector
-			flatForward = Vector3.new(rootLook.X, 0, rootLook.Z)
-		end
-		if flatForward.Magnitude < 1e-3 then
-			flatForward = Vector3.new(0, 0, -1)
-		end
 
-		local forward = flatForward.Unit
-		local right = Vector3.new(-forward.Z, 0, forward.X).Unit
-		return root.Position, forward, right
-	end
 
-	local function snapToGrid(pos)
-		if bedwars.BlockController and bedwars.BlockController.getBlockPosition then
-			return bedwars.BlockController:getBlockPosition(pos) * BLOCK_SIZE
-		end
-		return roundPos(pos)
-	end
+local function getRootAndCamera()
 
-	local function findSupportBlock()
-		if BlockTypeMode and BlockTypeMode.Value == 'Hand First' then
-			if store.hand and store.hand.tool and store.hand.tool.Name ~= GUMDROP_ITEM then
-				local meta = bedwars.ItemMeta and bedwars.ItemMeta[store.hand.tool.Name]
-				if meta and meta.block and getItem(store.hand.tool.Name) then
-					return store.hand.tool.Name
-				end
-			end
-		end
+local char = localPlayer and localPlayer.Character
 
-		local wool = getWool()
-		if wool and getItem(wool) then
-			return wool
-		end
+local root = char and char:FindFirstChild('HumanoidRootPart')
 
-		for _, item in invItems() do
-			local itemType = item.itemType
-			if itemType and itemType ~= GUMDROP_ITEM then
-				local meta = bedwars.ItemMeta and bedwars.ItemMeta[itemType]
-				if meta and meta.block then
-					return itemType
-				end
-			end
-		end
+local cam = Workspace.CurrentCamera
 
-		return nil
-	end
+return char, root, cam
 
-	local function placeAtWorldPos(worldPos, itemName)
-		if not itemName or not getItem(itemName) then
-			return false
-		end
+end
 
-		local snapped = snapToGrid(worldPos)
-		if getPlacedBlock(snapped) then
-			return true
-		end
 
-		local placed = false
-		if type(bedwars.placeBlock) == 'function' then
-			local ok, res = pcall(bedwars.placeBlock, snapped, itemName)
-			placed = ok and (res ~= false)
-		end
 
-		if not placed and store.blockPlacer and bedwars.BlockController then
-			local prevType = store.blockPlacer.blockType
-			store.blockPlacer.blockType = itemName
-			local ok, res = pcall(function()
-				local blockPos = bedwars.BlockController:getBlockPosition(snapped)
-				return store.blockPlacer:placeBlock(blockPos)
-			end)
-			store.blockPlacer.blockType = prevType
-			placed = ok and (res ~= false)
-		end
+local function getFlatLook(root: BasePart, cam: Camera?)
 
-		return placed
-	end
+if cam then
 
-	local function executeHorizontalGumdrop()
-		if not entitylib.isAlive or not entitylib.character or not entitylib.character.RootPart then
-			return
-		end
+local v = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
 
-		local origin, forward, right = getHorizontalBasis()
-		if not origin then return end
+if v.Magnitude > 1e-4 then
 
-		local previousHand = store.hand and store.hand.tool
-		local supportBlock = findSupportBlock()
-		local gumdropItem = getItem(GUMDROP_ITEM) and GUMDROP_ITEM or nil
+return v.Unit
 
-		local frontDistance = (ForwardOffset and ForwardOffset.Value or 1) * BLOCK_SIZE
-		local basePos = Vector3.new(origin.X, origin.Y - BLOCK_SIZE, origin.Z) + forward * frontDistance
+end
 
-		-- 1. 自分の目の前にブロックを1つ設置
-		if supportBlock then
-			placeAtWorldPos(basePos, supportBlock)
-			if PlaceDelay and PlaceDelay.Value > 0 then
-				task.wait(PlaceDelay.Value)
-			end
-		end
+end
 
-		-- 2. 向いている方向に向かって横（左右）に Gumdrop を設置
-		if gumdropItem then
-			local halfSpan = math.max(0, math.floor((GumdropWidth and GumdropWidth.Value or 3) / 2))
-			for offset = -halfSpan, halfSpan do
-				if not AutoPlaceHorizontalGumdrop.Enabled then break end
-				local targetPos = basePos + (right * (offset * BLOCK_SIZE))
-				placeAtWorldPos(targetPos, gumdropItem)
-				if PlaceDelay and PlaceDelay.Value > 0 then
-					task.wait(PlaceDelay.Value)
-				end
-			end
-		else
-			notif('auto place horizontal gumdrop', 'gumdrop_bounce_pad not found in inventory', 3, 'alert')
-		end
+local r = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
 
-		-- 3. 元の手持ちアイテムへ戻す（任意）
-		if AutoSwitchBack and AutoSwitchBack.Enabled and previousHand and previousHand.Parent then
-			pcall(switchItem, previousHand, 0)
-		end
-	end
+return r.Magnitude > 1e-4 and r.Unit or Vector3.new(0, 0, -1)
 
-	AutoPlaceHorizontalGumdrop = kitCategory:CreateModule({
-		Name = 'auto place horizontal gumdrop',
-		Function = function(callback)
-			if callback then
-				local alive = newRun(AutoPlaceHorizontalGumdrop)
-				task.spawn(function()
-					if not alive() then return end
-					executeHorizontalGumdrop()
-					-- ワンショット実行後に自動でトグルを戻す（再押下で再実行可能）
-					if AutoPlaceHorizontalGumdrop.Enabled then
-						AutoPlaceHorizontalGumdrop:Toggle(false)
-					end
-				end)
-			end
-		end,
-		Tooltip = 'places one block in front of you and lays gumdrops horizontally along your facing direction'
-	})
+end
 
-	ForwardOffset = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Front Distance',
-		Min = 1,
-		Max = 4,
-		Default = 1,
-		Suffix = function(val)
-			return val == 1 and 'block' or 'blocks'
-		end
-	})
 
-	GumdropWidth = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Horizontal Width',
-		Min = 1,
-		Max = 7,
-		Default = 3,
-		Suffix = function(val)
-			return val == 1 and 'gumdrop' or 'gumdrops'
-		end
-	})
 
-	BlockTypeMode = AutoPlaceHorizontalGumdrop:CreateDropdown({
-		Name = 'Support Block',
-		List = {'Wool First', 'Hand First'},
-		Default = 'Wool First'
-	})
+local GumdropPlacement = (type(CreateModule) == 'function' and CreateModule({
 
-	PlaceDelay = AutoPlaceHorizontalGumdrop:CreateSlider({
-		Name = 'Place Delay',
-		Min = 0,
-		Max = 0.25,
-		Default = 0.03,
-		Decimal = 100,
-		Suffix = 's'
-	})
+Name = 'GumdropDirection',
 
-	AutoSwitchBack = AutoPlaceHorizontalGumdrop:CreateToggle({
-		Name = 'Switch Back',
-		Default = true,
-		Tooltip = 'restores your previous held item after placing'
-	})
-end)
+Tooltip = 'Place gumdrop toward look direction / snap to block face',
+
+Function = function(callback)
+
+if not callback then
+
+return
+
+end
+
+end,
+
+})) or AutoPlaceHorizontalGumdrop
+
+
+
+if not GumdropPlacement then
+
+return
+
+end
+
+
+
+local placementMode = 'Block Face Snap'
+
+local stickToBlock = true
+
+local snapDistance = 8
+
+local gridSize = 3
+
+
+
+if GumdropPlacement.CreateDropdown then
+
+GumdropPlacement:CreateDropdown({
+
+Name = 'Direction Mode',
+
+List = { 'Look Direction', 'Block Face Snap' },
+
+Default = 'Block Face Snap',
+
+Function = function(val)
+
+placementMode = val
+
+end,
+
+})
+
+end
+
+
+
+if GumdropPlacement.CreateToggle then
+
+GumdropPlacement:CreateToggle({
+
+Name = 'Stick To Block',
+
+Default = true,
+
+Function = function(callback)
+
+stickToBlock = callback
+
+end,
+
+})
+
+end
+
+
+
+-- 呼び出し側（リモート/設置関数）から参照できるようグローバルに公開
+
+getgenv().AeroGumdropComputeTarget = function()
+
+local char, root, cam = getRootAndCamera()
+
+if not root then
+
+return nil
+
+end
+
+
+
+local lookDir = getFlatLook(root, cam)
+
+local rayParams = RaycastParams.new()
+
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+
+rayParams.FilterDescendantsInstances = char and { char } or {}
+
+
+
+local hit = Workspace:Raycast(root.Position + Vector3.new(0, 0.5, 0), lookDir * snapDistance, rayParams)
+
+if hit and stickToBlock then
+
+local normal = hit.Normal
+
+local snapped = Vector3.new(
+
+math.round(hit.Position.X / gridSize) * gridSize,
+
+math.round(hit.Position.Y / gridSize) * gridSize,
+
+math.round(hit.Position.Z / gridSize) * gridSize
+
+)
+
+local pos = (placementMode == 'Block Face Snap')
+
+and (snapped + normal * (gridSize * 0.6))
+
+or (hit.Position + normal * (gridSize * 0.45))
+
+local cf = CFrame.lookAt(pos, pos + normal)
+
+return pos, cf, hit.Instance, normal
+
+end
+
+
+
+local fallbackPos = root.Position + lookDir * (gridSize * 1.2)
+
+local fallbackCF = CFrame.lookAt(fallbackPos, fallbackPos + lookDir)
+
+return fallbackPos, fallbackCF, nil, lookDir
+
+end
+
+end) 
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
