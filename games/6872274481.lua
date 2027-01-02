@@ -29002,6 +29002,7 @@ local DelaySlider
 -- 定数
 local GRID_SIZE = 3
 local GUMDROP_NAME = "gumdrop_bounce_pad"
+local HEIGHT_OFFSET = 0 -- 地面ブロックの上面（成功時の高さ）
 
 -- ユーティリティ関数: XとZをグリッド単位に丸める
 local function roundToGridXZ(pos)
@@ -29022,19 +29023,12 @@ end
 
 -- Gumdropを特定のブロックの特定の面に設置する専用関数
 local function placeGumdropOnFace(blockPos, faceNormal)
-	if not bedwars or not store.blockPlacer then 
-		notif("PlaceGumdrop", "BlockPlacer not ready", 2, "warning")
-		return false 
-	end
+	if not bedwars or not store.blockPlacer then return false end
 	
 	local placer = store.blockPlacer
-	
-	-- clientManagerを取得（複数の可能性を試す）
-	local clientManager = placer.clientManager 
-		or placer.ClientManager
+	local clientManager = placer.clientManager or placer.ClientManager
 	
 	if not clientManager then
-		-- BlockPlacerの内部を探索
 		for k, v in pairs(placer) do
 			if type(v) == "table" and v.getBlockSelector then
 				clientManager = v
@@ -29043,12 +29037,8 @@ local function placeGumdropOnFace(blockPos, faceNormal)
 		end
 	end
 	
-	if not clientManager then
-		notif("PlaceGumdrop", "clientManager not found", 2, "warning")
-		return false
-	end
+	if not clientManager then return false end
 	
-	-- BlockSelectorを取得
 	local selector = nil
 	if type(clientManager.getBlockSelector) == "function" then
 		selector = clientManager:getBlockSelector()
@@ -29056,46 +29046,34 @@ local function placeGumdropOnFace(blockPos, faceNormal)
 		selector = clientManager
 	end
 	
-	if not selector then
-		notif("PlaceGumdrop", "selector not found", 2, "warning")
-		return false
-	end
+	if not selector then return false end
 	
-	-- getMouseInfoを保存
 	local oldGetMouseInfo = selector.getMouseInfo
 	
-	-- getMouseInfoを偽装して、羊毛ブロックの奥側の面を返す
 	selector.getMouseInfo = function(self, mode, args)
 		args = args or {}
-		if mode == 0 then -- 設置モード
+		if mode == 0 then
 			return {
 				target = {
-					blockPosition = blockPos / GRID_SIZE, -- グリッド座標
+					blockPosition = blockPos / GRID_SIZE,
 					blockInstance = getBlockAt(blockPos),
-					normal = faceNormal -- 奥側の面の法線
+					normal = faceNormal
 				},
-				placementPosition = blockPos + (faceNormal * 0.1) -- 面の少し外側
+				placementPosition = blockPos + (faceNormal * 0.1)
 			}
 		end
 		return oldGetMouseInfo(self, mode, args)
 	end
 	
-	-- 一時的にblockTypeをgumdropに変更
 	local originalType = placer.blockType
 	placer.blockType = GUMDROP_NAME
 	
-	-- 設置実行
 	local ok, result = pcall(function()
 		return placer:placeBlock(blockPos / GRID_SIZE)
 	end)
 	
-	-- 復元
 	placer.blockType = originalType
 	selector.getMouseInfo = oldGetMouseInfo
-	
-	if not ok then
-		notif("PlaceGumdrop", "placeBlock failed: " .. tostring(result), 2, "warning")
-	end
 	
 	return ok and result
 end
@@ -29146,8 +29124,8 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			else
 				groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
 			end
-			-- 地面から1マス上
-			groundY = groundY + GRID_SIZE
+			-- 地面ブロックの上面に設置（成功時の高さ）
+			groundY = groundY + HEIGHT_OFFSET
 
 			-- 2. 前方の位置を計算する
 			local lookVector = root.CFrame.LookVector
@@ -29162,66 +29140,5 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 				root.Position.Z + flatLook.Z * RangeSlider.Value
 			)
 
-			local gridPos = roundToGridXZ(targetPos)
 
-			-- その位置に既にブロックがある場合は、さらに1マス上にずらす
-			if getBlockAt(gridPos) then
-				gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
-			end
-
-			-- 3. 羊毛ブロックを設置
-			local placedWool = false
-			pcall(function()
-				bedwars.placeBlock(gridPos, woolType, false)
-				placedWool = true
-			end)
-
-			if placedWool then
-				-- サーバー反映を待つ
-				task.wait(DelaySlider.Value)
-
-				-- 4. Gumdropを羊毛ブロックの「奥側の面」に直接設置
-				-- flatLook はプレイヤーから見た「前方」ベクトル
-				-- 羊毛ブロックの「奥側」＝ プレイヤーから見て反対側 ＝ flatLook の方向
-				local faceNormal = flatLook
-				
-				-- gumdropは「ブロックが存在する位置」に対して「面」を指定して設置する
-				local success = placeGumdropOnFace(gridPos, faceNormal)
-				
-				if not success then
-					-- 失敗した場合のフォールバック：従来の方法（隣接マスに設置）
-					notif("PlaceGumdrop", "Face placement failed, using fallback", 2, "warning")
-					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
-					if not getBlockAt(gumdropPos) then
-						pcall(function()
-							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
-						end)
-					end
-				end
-			end
-		end)
-	end,
-	Tooltip = "One-shot: places a wool block and attaches a gumdrop to its far side"
-})
-
-RangeSlider = PlaceGumdrop:CreateSlider({
-	Name = "Place Distance",
-	Min = 3,
-	Max = 12,
-	Default = 3,
-	Suffix = " studs",
-	Tooltip = "How far in front of you the block is placed"
-})
-
-DelaySlider = PlaceGumdrop:CreateSlider({
-	Name = "Gumdrop Delay",
-	Min = 0.05,
-	Max = 0.5,
-	Default = 0.1,
-	Decimal = 100,
-	Suffix = " sec",
-	Tooltip = "Wait time between placing wool and gumdrop"
-})
-
-end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
