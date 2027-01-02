@@ -29003,7 +29003,7 @@ local DelaySlider
 local GRID_SIZE = 3
 local GUMDROP_NAME = "gumdrop_bounce_pad"
 
--- ユーティリティ関数: ベクトルをグリッド単位に丸める (AutoGingerbreadのroundPosと同じ)
+-- ユーティリティ関数: ベクトルをグリッド単位に丸める
 local function roundToGrid(pos)
 	return Vector3.new(
 		math.round(pos.X / GRID_SIZE) * GRID_SIZE,
@@ -29020,149 +29020,88 @@ local function getBlockAt(pos)
 	return store2:getBlockAt(roundToGrid(pos))
 end
 
--- Gumdropを特定のブロックの特定の面に設置する専用関数
-local function placeGumdropOnFace(blockPos, faceNormal)
-	if not bedwars or not store.blockPlacer then return false end
-	
-	local placer = store.blockPlacer
-	local clientManager = placer.clientManager or placer.ClientManager
-	
-	if not clientManager then
-		for k, v in pairs(placer) do
-			if type(v) == "table" and v.getBlockSelector then
-				clientManager = v
-				break
-			end
-		end
-	end
-	
-	if not clientManager then return false end
-	
-	local selector = nil
-	if type(clientManager.getBlockSelector) == "function" then
-		selector = clientManager:getBlockSelector()
-	elseif type(clientManager.getMouseInfo) == "function" then
-		selector = clientManager
-	end
-	
-	if not selector then return false end
-	
-	local oldGetMouseInfo = selector.getMouseInfo
-	
-	selector.getMouseInfo = function(self, mode, args)
-		args = args or {}
-		if mode == 0 then
-			return {
-				target = {
-					blockPosition = blockPos / GRID_SIZE,
-					blockInstance = getBlockAt(blockPos),
-					normal = faceNormal
-				},
-				placementPosition = blockPos + (faceNormal * 0.1)
-			}
-		end
-		return oldGetMouseInfo(self, mode, args)
-	end
-	
-	local originalType = placer.blockType
-	placer.blockType = GUMDROP_NAME
-	
-	local ok, result = pcall(function()
-		return placer:placeBlock(blockPos / GRID_SIZE)
-	end)
-	
-	placer.blockType = originalType
-	selector.getMouseInfo = oldGetMouseInfo
-	
-	return ok and result
-end
-
 PlaceGumdrop = vape.Categories.Kits:CreateModule({
 	Name = "PlaceGumdrop",
 	Function = function(callback)
-		if not callback then return end
+		-- モジュールをオンにした瞬間に1回だけ実行し、自動でオフになる
+		if callback then
+			PlaceGumdrop:Toggle(false)
 
-		-- オンにした瞬間に1回発動し、自動でオフになる
-		PlaceGumdrop:Toggle(false)
+			task.spawn(function()
+				-- プレイヤーの生存確認
+				if not entitylib.isAlive or not lplr.Character then return end
+				local root = entitylib.character.RootPart
+				if not root then return end
 
-		task.spawn(function()
-			if not entitylib.isAlive or not lplr.Character then return end
-			local root = entitylib.character.RootPart
-			if not root then return end
-
-			-- 手にブロックを持っているか確認 (AutoGingerbreadと同じチェック)
-			local hand = store.hand
-			local canBuild = false
-			local woolType = "wool_white"
-			if hand and hand.tool then
-				local meta = bedwars.ItemMeta[hand.tool.Name]
-				if meta and meta.block then
-					canBuild = true
-					woolType = hand.tool.Name
-				elseif hand.toolType == "block" then
-					canBuild = true
+				-- 手にブロックを持っているか確認
+				local hand = store.hand
+				local canBuild = false
+				local woolType = "wool_white"
+				if hand and hand.tool then
+					local meta = bedwars.ItemMeta[hand.tool.Name]
+					if meta and meta.block then
+						canBuild = true
+						woolType = hand.tool.Name
+					elseif hand.toolType == "block" then
+						canBuild = true
+					end
 				end
-			end
 
-			if not canBuild then
-				notif("PlaceGumdrop", "Hold a block first!", 3, "warning")
-				return
-			end
+				if not canBuild then
+					notif("PlaceGumdrop", "Hold a block first!", 3, "warning")
+					return
+				end
 
-			-- 設置可否チェック (AutoGingerbreadと同じ)
-			if lplr:GetAttribute('DenyBlockPlace') then return end
-			local casting = lplr:GetAttribute('IsCasting')
-			if casting and casting ~= false and casting ~= 0 and casting ~= '' then return end
+				-- 1. 足元の高さを取得（AutoGingerbreadと同じロジックで地面に合わせる）
+				-- HipHeight + 1.5 を引くことで、キャラクターの足元（地面ブロックの上面）の高さを取得
+				local feetY = root.Position.Y - entitylib.character.HipHeight - 1.5
+				local gridY = math.round(feetY / GRID_SIZE) * GRID_SIZE
 
-			-- プレイヤーの正面方向を取得
-			local lookVector = root.CFrame.LookVector
-			local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
-			if flatLook.Magnitude > 0.01 then
-				flatLook = flatLook.Unit
-			end
+				-- 2. 前方の位置を計算する
+				local lookVector = root.CFrame.LookVector
+				local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
+				if flatLook.Magnitude > 0.01 then
+					flatLook = flatLook.Unit
+				end
 
-			-- AutoGingerbreadと同じ高さ計算 (足元の高さ)
-			local feetY = root.Position.Y - entitylib.character.HipHeight - 1.5
-			local targetPos = Vector3.new(
-				root.Position.X + flatLook.X * RangeSlider.Value,
-				feetY,
-				root.Position.Z + flatLook.Z * RangeSlider.Value
-			)
+				-- 足元の高さを維持したまま、前方へ進める
+				local targetPos = Vector3.new(
+					root.Position.X + flatLook.X * RangeSlider.Value,
+					gridY,
+					root.Position.Z + flatLook.Z * RangeSlider.Value
+				)
 
-			-- グリッドにスナップ
-			local gridPos = roundToGrid(targetPos)
+				-- グリッドにスナップ
+				local gridPos = roundToGrid(targetPos)
 
-			-- その位置に既にブロックがある場合は、1マス上にずらす
-			if getBlockAt(gridPos) then
-				gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
-			end
+				-- その位置に既にブロックがある場合は、1マス上にずらす（安全策）
+				if getBlockAt(gridPos) then
+					gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
+				end
 
-			-- 1. 羊毛ブロックを設置
-			local placedWool = false
-			pcall(function()
-				bedwars.placeBlock(gridPos, woolType, false)
-				placedWool = true
-			end)
+				-- 3. 羊毛ブロックを設置
+				local placedWool = false
+				pcall(function()
+					bedwars.placeBlock(gridPos, woolType, false)
+					placedWool = true
+				end)
 
-			if placedWool then
-				-- サーバー反映を待つ
-				task.wait(DelaySlider.Value)
+				if placedWool then
+					-- サーバー反映を待つ
+					task.wait(DelaySlider.Value)
 
-				-- 2. Gumdropを羊毛ブロックの「奥側の面」に直接設置
-				local faceNormal = flatLook
-				local success = placeGumdropOnFace(gridPos, faceNormal)
-
-				if not success then
-					-- 失敗時のフォールバック：隣接マスに設置
+					-- 4. Gumdropを設置（羊毛ブロックの「奥側」の隣接マス）
+					-- BedWarsの仕様上、隣接するブロックがある場合、Gumdropは自動的にその面に張り付きます
 					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
+
 					if not getBlockAt(gumdropPos) then
 						pcall(function()
 							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
 						end)
 					end
 				end
-			end
-		end)
+			end)
+		end
 	end,
 	Tooltip = "One-shot: places a wool block and attaches a gumdrop to its far side"
 })
