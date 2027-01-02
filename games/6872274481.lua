@@ -28996,7 +28996,6 @@ run(function()
 end)
 run(function()
 local PlaceGumdrop
-local RequireClick
 local RangeSlider
 local DelaySlider
 
@@ -29024,7 +29023,6 @@ end
 -- ユーティリティ関数: ブロックを設置する
 local function placeBlockAsync(pos, itemType)
 	if not bedwars or not bedwars.placeBlock then return false end
-	-- 非同期で設置を試みる
 	local success, result = pcall(bedwars.placeBlock, pos, itemType, false)
 	return success
 end
@@ -29032,94 +29030,62 @@ end
 PlaceGumdrop = vape.Categories.Kits:CreateModule({
 	Name = "PlaceGumdrop",
 	Function = function(callback)
-		local aeroAlive = newRun(PlaceGumdrop)
-		
+		-- モジュールをオンにした瞬間に1回だけ実行する
 		if callback then
 			task.spawn(function()
-				while aeroAlive() do
-					-- 生存確認
-					if entitylib.isAlive and lplr.Character then
-						local root = entitylib.character.RootPart
-						local humanoid = entitylib.character.Humanoid
-						
-						-- 手にアイテムを持っているか確認 (Wool または Block)
-						local hand = store.hand
-						local canBuild = false
-						if hand and hand.tool then
-							local meta = bedwars.ItemMeta[hand.tool.Name]
-							if meta and meta.block then
-								canBuild = true
-							elseif hand.toolType == "block" then
-								canBuild = true
-							end
+				-- プレイヤーの生存確認
+				if entitylib.isAlive and lplr.Character then
+					local root = entitylib.character.RootPart
+					local hand = store.hand
+					
+					-- 手にブロックを持っているか確認
+					local canBuild = false
+					local woolType = "wool_white"
+					if hand and hand.tool then
+						local meta = bedwars.ItemMeta[hand.tool.Name]
+						if meta and meta.block then
+							canBuild = true
+							woolType = hand.tool.Name
+						elseif hand.toolType == "block" then
+							canBuild = true
 						end
+					end
 
-						-- クリック必須モードの場合はマウス入力確認
-						if canBuild and (not RequireClick.Enabled or inputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then
+					if canBuild then
+						-- プレイヤーの正面方向を取得（Y成分を無視して水平方向に）
+						local lookVector = root.CFrame.LookVector
+						local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
+						
+						-- 設置候補位置: プレイヤーの足元 + 前方
+						local startPos = root.Position - Vector3.new(0, entitylib.character.HipHeight + 1, 0)
+						local targetPos = startPos + (flatLook * RangeSlider.Value)
+						
+						-- グリッドにスナップ
+						local gridPos = roundToGrid(targetPos)
+						
+						-- その場所に既にブロックがないか確認
+						if not getBlockAt(gridPos) then
+							-- 1. まず羊毛ブロックを設置
+							local placedWool = placeBlockAsync(gridPos, woolType)
 							
-							-- プレイヤーの向きと視線を取得
-							local lookVector = root.CFrame.LookVector
-							-- Y成分を無視して水平方向のベクトルにする（空中でも横に置けるように）
-							local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
-							
-							-- 設置候補位置: プレイヤーの足元 + 前方
-							-- HipHeight分下にオフセットし、前方に少し進めた位置
-							local startPos = root.Position - Vector3.new(0, entitylib.character.HipHeight + 1, 0)
-							local targetPos = startPos + (flatLook * RangeSlider.Value)
-							
-							-- グリッドにスナップ
-							local gridPos = roundToGrid(targetPos)
-							
-							-- その場所に既にブロックがないか確認
-							if not getBlockAt(gridPos) then
+							if placedWool then
+								-- サーバー反映を待つための短い待機
+								task.wait(DelaySlider.Value)
 								
-								-- 1. まず羊毛ブロックを設置
-								-- 手持ちのブロック種類を取得（なければデフォルトのwool_whiteなどを試行）
-								local woolType = "wool_white"
-								if hand and hand.tool then
-									local meta = bedwars.ItemMeta[hand.tool.Name]
-									if meta and meta.block then
-										woolType = hand.tool.Name
-									end
-								end
+								-- 2. Gumdropを設置（羊毛ブロックの奥側）
+								local gumdropPos = gridPos + (flatLook * GRID_SIZE)
 								
-								local placedWool = placeBlockAsync(gridPos, woolType)
-								
-								if placedWool then
-									-- 短い待機時間を入れてサーバー反映を待つ
-									task.wait(DelaySlider.Value)
-									
-									-- 2. Gumdropを設置
-									-- 羊毛ブロックの「奥側」＝ プレイヤーから見て反対側の面
-									-- つまり、gridPos + flatLook * GRID_SIZE の位置
-									local gumdropPos = gridPos + (flatLook * GRID_SIZE)
-									
-									-- Gumdrop用にもグリッド調整が必要かもしれないが、
-									-- Bedwarsの仕様上、隣接するブロックの面に向かって置く必要があるため、
-									-- 計算された位置が適切か再確認
-									
-									-- すでにそこに何かある場合はスキップ
-									if not getBlockAt(gumdropPos) then
-										placeBlockAsync(gumdropPos, GUMDROP_NAME)
-									end
+								if not getBlockAt(gumdropPos) then
+									placeBlockAsync(gumdropPos, GUMDROP_NAME)
 								end
 							end
 						end
 					end
-					
-					-- ループ待機時間
-					task.wait(0.05)
 				end
 			end)
 		end
 	end,
-	Tooltip = "Automatically places a wool block in front of you and attaches a gumdrop to its far side."
-})
-
-RequireClick = PlaceGumdrop:CreateToggle({
-	Name = "Require Click",
-	Default = true,
-	Tooltip = "Only activates while holding left mouse button"
+	Tooltip = "Instantly places a wool block and a gumdrop in front of you when toggled on."
 })
 
 RangeSlider = PlaceGumdrop:CreateSlider({
