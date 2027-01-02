@@ -29002,13 +29002,12 @@ local DelaySlider
 -- 定数
 local GRID_SIZE = 3
 local GUMDROP_NAME = "gumdrop_bounce_pad"
-local HEIGHT_OFFSET = 0 -- 地面ブロックの上面（成功時の高さ）
 
--- ユーティリティ関数: XとZをグリッド単位に丸める
-local function roundToGridXZ(pos)
+-- ユーティリティ関数: ベクトルをグリッド単位に丸める (AutoGingerbreadのroundPosと同じ)
+local function roundToGrid(pos)
 	return Vector3.new(
 		math.round(pos.X / GRID_SIZE) * GRID_SIZE,
-		pos.Y,
+		math.round(pos.Y / GRID_SIZE) * GRID_SIZE,
 		math.round(pos.Z / GRID_SIZE) * GRID_SIZE
 	)
 end
@@ -29018,7 +29017,7 @@ local function getBlockAt(pos)
 	if not bedwars or not bedwars.BlockController then return nil end
 	local store2 = bedwars.BlockController:getStore()
 	if not store2 then return nil end
-	return store2:getBlockAt(roundToGridXZ(pos))
+	return store2:getBlockAt(roundToGrid(pos))
 end
 
 -- Gumdropを特定のブロックの特定の面に設置する専用関数
@@ -29083,7 +29082,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 	Function = function(callback)
 		if not callback then return end
 
-		-- オンにした瞬間に1回発動し、自動でオフになる（ボタン型挙動）
+		-- オンにした瞬間に1回発動し、自動でオフになる
 		PlaceGumdrop:Toggle(false)
 
 		task.spawn(function()
@@ -29091,7 +29090,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			local root = entitylib.character.RootPart
 			if not root then return end
 
-			-- 手にブロックを持っているか確認
+			-- 手にブロックを持っているか確認 (AutoGingerbreadと同じチェック)
 			local hand = store.hand
 			local canBuild = false
 			local woolType = "wool_white"
@@ -29110,44 +29109,35 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 				return
 			end
 
-			-- 1. 足元の地面の高さを検出する
-			local rayParams = RaycastParams.new()
-			rayParams.FilterType = Enum.RaycastFilterType.Exclude
-			rayParams.FilterDescendantsInstances = {lplr.Character}
+			-- 設置可否チェック (AutoGingerbreadと同じ)
+			if lplr:GetAttribute('DenyBlockPlace') then return end
+			local casting = lplr:GetAttribute('IsCasting')
+			if casting and casting ~= false and casting ~= 0 and casting ~= '' then return end
 
-			local feetPos = root.Position - Vector3.new(0, entitylib.character.HipHeight + 1, 0)
-			local rayResult = workspace:Raycast(feetPos, Vector3.new(0, -10, 0), rayParams)
-
-			local groundY
-			if rayResult then
-				groundY = math.round(rayResult.Position.Y / GRID_SIZE) * GRID_SIZE
-			else
-				groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
-			end
-			-- 地面ブロックの上面に設置（成功時の高さ）
-			groundY = groundY + HEIGHT_OFFSET
-
-			-- 2. 前方の位置を計算する
+			-- プレイヤーの正面方向を取得
 			local lookVector = root.CFrame.LookVector
 			local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
 			if flatLook.Magnitude > 0.01 then
 				flatLook = flatLook.Unit
 			end
 
+			-- AutoGingerbreadと同じ高さ計算 (足元の高さ)
+			local feetY = root.Position.Y - entitylib.character.HipHeight - 1.5
 			local targetPos = Vector3.new(
 				root.Position.X + flatLook.X * RangeSlider.Value,
-				groundY,
+				feetY,
 				root.Position.Z + flatLook.Z * RangeSlider.Value
 			)
 
-			local gridPos = roundToGridXZ(targetPos)
+			-- グリッドにスナップ
+			local gridPos = roundToGrid(targetPos)
 
-			-- その位置に既にブロックがある場合は、さらに1マス上にずらす
+			-- その位置に既にブロックがある場合は、1マス上にずらす
 			if getBlockAt(gridPos) then
 				gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
 			end
 
-			-- 3. 羊毛ブロックを設置
+			-- 1. 羊毛ブロックを設置
 			local placedWool = false
 			pcall(function()
 				bedwars.placeBlock(gridPos, woolType, false)
@@ -29155,9 +29145,10 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			end)
 
 			if placedWool then
+				-- サーバー反映を待つ
 				task.wait(DelaySlider.Value)
 
-				-- 4. Gumdropを羊毛ブロックの「奥側の面」に直接設置
+				-- 2. Gumdropを羊毛ブロックの「奥側の面」に直接設置
 				local faceNormal = flatLook
 				local success = placeGumdropOnFace(gridPos, faceNormal)
 
@@ -29173,7 +29164,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			end
 		end)
 	end,
-	Tooltip = "One-shot: places a wool block on the ground in front of you and attaches a gumdrop to its far side"
+	Tooltip = "One-shot: places a wool block and attaches a gumdrop to its far side"
 })
 
 RangeSlider = PlaceGumdrop:CreateSlider({
