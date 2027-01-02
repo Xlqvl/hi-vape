@@ -29002,7 +29002,7 @@ local DelaySlider
 -- 定数
 local GRID_SIZE = 3
 local GUMDROP_NAME = "gumdrop_bounce_pad"
-local HEIGHT_OFFSET = GRID_SIZE * 2 -- 地面から2マス上（前回から-1マス）
+local HEIGHT_OFFSET = GRID_SIZE * 1 -- 地面から1マス上（前回から-1マス）
 
 -- ユーティリティ関数: XとZをグリッド単位に丸める
 local function roundToGridXZ(pos)
@@ -29067,7 +29067,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			else
 				groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
 			end
-			-- 地面から2マス上
+			-- 地面から1マス上
 			groundY = groundY + HEIGHT_OFFSET
 
 			-- 2. 前方の位置を計算する
@@ -29111,7 +29111,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			end
 		end)
 	end,
-	Tooltip = "One-shot: places a wool block + gumdrop 2 blocks above the ground in front of you"
+	Tooltip = "One-shot: places a wool block + gumdrop 1 block above the ground in front of you"
 })
 
 RangeSlider = PlaceGumdrop:CreateSlider({
