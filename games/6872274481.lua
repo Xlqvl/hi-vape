@@ -28997,7 +28997,6 @@ end)
 run(function()
 local PlaceGumdrop
 local RangeSlider
-local DelaySlider
 
 -- 定数
 local GRID_SIZE = 3
@@ -29012,117 +29011,61 @@ local function roundToGrid(pos)
 	)
 end
 
--- ユーティリティ関数: その位置にブロックがあるか確認
-local function getBlockAt(pos)
-	if not bedwars or not bedwars.BlockController then return nil end
-	local store2 = bedwars.BlockController:getStore()
-	if not store2 then return nil end
-	return store2:getBlockAt(roundToGrid(pos))
-end
-
 PlaceGumdrop = vape.Categories.Kits:CreateModule({
 	Name = "PlaceGumdrop",
 	Function = function(callback)
-		-- モジュールをオンにした瞬間に1回だけ実行し、自動でオフになる
-		if callback then
-			PlaceGumdrop:Toggle(false)
+		if not callback then return end
 
-			task.spawn(function()
-				-- プレイヤーの生存確認
-				if not entitylib.isAlive or not lplr.Character then return end
-				local root = entitylib.character.RootPart
-				if not root then return end
+		-- オンにした瞬間に1回発動し、自動でオフになる
+		PlaceGumdrop:Toggle(false)
 
-				-- 手にブロックを持っているか確認
-				local hand = store.hand
-				local canBuild = false
-				local woolType = "wool_white"
-				if hand and hand.tool then
-					local meta = bedwars.ItemMeta[hand.tool.Name]
-					if meta and meta.block then
-						canBuild = true
-						woolType = hand.tool.Name
-					elseif hand.toolType == "block" then
-						canBuild = true
-					end
-				end
+		task.spawn(function()
+			if not entitylib.isAlive or not lplr.Character then return end
+			local root = entitylib.character.RootPart
+			if not root then return end
 
-				if not canBuild then
-					notif("PlaceGumdrop", "Hold a block first!", 3, "warning")
-					return
-				end
+			-- プレイヤーの正面方向を取得（Y成分を無視して水平方向に）
+			local lookVector = root.CFrame.LookVector
+			local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
+			if flatLook.Magnitude > 0.01 then
+				flatLook = flatLook.Unit
+			end
 
-				-- 1. 足元の高さを取得（AutoGingerbreadと同じロジックで地面に合わせる）
-				-- HipHeight + 1.5 を引くことで、キャラクターの足元（地面ブロックの上面）の高さを取得
-				local feetY = root.Position.Y - entitylib.character.HipHeight - 1.5
-				local gridY = math.round(feetY / GRID_SIZE) * GRID_SIZE
+			-- Raycastで前方の壁（ブロック）を検出
+			local rayParams = RaycastParams.new()
+			rayParams.FilterType = Enum.RaycastFilterType.Exclude
+			rayParams.FilterDescendantsInstances = {lplr.Character}
 
-				-- 2. 前方の位置を計算する
-				local lookVector = root.CFrame.LookVector
-				local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z)
-				if flatLook.Magnitude > 0.01 then
-					flatLook = flatLook.Unit
-				end
+			local origin = root.Position + Vector3.new(0, 1, 0) -- 少し上からRaycast
+			local result = workspace:Raycast(origin, flatLook * RangeSlider.Value, rayParams)
 
-				-- 足元の高さを維持したまま、前方へ進める
-				local targetPos = Vector3.new(
-					root.Position.X + flatLook.X * RangeSlider.Value,
-					gridY,
-					root.Position.Z + flatLook.Z * RangeSlider.Value
-				)
-
-				-- グリッドにスナップ
-				local gridPos = roundToGrid(targetPos)
-
-				-- その位置に既にブロックがある場合は、1マス上にずらす（安全策）
-				if getBlockAt(gridPos) then
-					gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
-				end
-
-				-- 3. 羊毛ブロックを設置
-				local placedWool = false
+			if result and result.Instance then
+				-- ヒットしたブロックのグリッド座標
+				local hitBlockPos = roundToGrid(result.Position)
+				
+				-- Gumdropの設置位置は、壁の「プレイヤー側」の隣接マス
+				-- flatLookはプレイヤーから壁への方向なので、逆方向に3スタッド移動
+				local gumdropPos = hitBlockPos - (flatLook * GRID_SIZE)
+				
+				-- その位置にGumdropを設置（自動的に壁の面に張り付く）
 				pcall(function()
-					bedwars.placeBlock(gridPos, woolType, false)
-					placedWool = true
+					bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
 				end)
-
-				if placedWool then
-					-- サーバー反映を待つ
-					task.wait(DelaySlider.Value)
-
-					-- 4. Gumdropを設置（羊毛ブロックの「奥側」の隣接マス）
-					-- BedWarsの仕様上、隣接するブロックがある場合、Gumdropは自動的にその面に張り付きます
-					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
-
-					if not getBlockAt(gumdropPos) then
-						pcall(function()
-							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
-						end)
-					end
-				end
-			end)
-		end
+			else
+				notif("PlaceGumdrop", "No wall found in front!", 2, "warning")
+			end
+		end)
 	end,
-	Tooltip = "One-shot: places a wool block and attaches a gumdrop to its far side"
+	Tooltip = "Places a gumdrop on the wall in front of you"
 })
 
 RangeSlider = PlaceGumdrop:CreateSlider({
-	Name = "Place Distance",
+	Name = "Wall Distance",
 	Min = 3,
 	Max = 12,
-	Default = 3,
+	Default = 6,
 	Suffix = " studs",
-	Tooltip = "How far in front of you the block is placed"
-})
-
-DelaySlider = PlaceGumdrop:CreateSlider({
-	Name = "Gumdrop Delay",
-	Min = 0.05,
-	Max = 0.5,
-	Default = 0.1,
-	Decimal = 100,
-	Suffix = " sec",
-	Tooltip = "Wait time between placing wool and gumdrop"
+	Tooltip = "Maximum distance to detect a wall"
 })
 
 end)
