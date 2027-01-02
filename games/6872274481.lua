@@ -29022,26 +29022,57 @@ end
 
 -- Gumdropを特定のブロックの特定の面に設置する専用関数
 local function placeGumdropOnFace(blockPos, faceNormal)
-	if not bedwars or not bedwars.BlockPlacer then return false end
+	if not bedwars or not store.blockPlacer then 
+		notif("PlaceGumdrop", "BlockPlacer not ready", 2, "warning")
+		return false 
+	end
 	
-	-- BlockPlacerの内部セレクターを取得
-	local selector = bedwars.BlockPlacer.clientManager and bedwars.BlockPlacer.clientManager:getBlockSelector()
-	if not selector then return false end
+	local placer = store.blockPlacer
 	
-	-- 元のgetMouseInfoを保存
+	-- clientManagerを取得（複数の可能性を試す）
+	local clientManager = placer.clientManager 
+		or placer.ClientManager
+	
+	if not clientManager then
+		-- BlockPlacerの内部を探索
+		for k, v in pairs(placer) do
+			if type(v) == "table" and v.getBlockSelector then
+				clientManager = v
+				break
+			end
+		end
+	end
+	
+	if not clientManager then
+		notif("PlaceGumdrop", "clientManager not found", 2, "warning")
+		return false
+	end
+	
+	-- BlockSelectorを取得
+	local selector = nil
+	if type(clientManager.getBlockSelector) == "function" then
+		selector = clientManager:getBlockSelector()
+	elseif type(clientManager.getMouseInfo) == "function" then
+		selector = clientManager
+	end
+	
+	if not selector then
+		notif("PlaceGumdrop", "selector not found", 2, "warning")
+		return false
+	end
+	
+	-- getMouseInfoを保存
 	local oldGetMouseInfo = selector.getMouseInfo
 	
-	-- getMouseInfoを偽装して、指定したブロックの指定した面にカーソルがあるように見せかける
+	-- getMouseInfoを偽装して、羊毛ブロックの奥側の面を返す
 	selector.getMouseInfo = function(self, mode, args)
 		args = args or {}
-		-- mode 0 = 設置, mode 1 = 破壊
-		if mode == 0 then
-			-- 指定したブロック位置と面を返す
+		if mode == 0 then -- 設置モード
 			return {
 				target = {
-					blockPosition = blockPos / GRID_SIZE, -- グリッド座標に変換
+					blockPosition = blockPos / GRID_SIZE, -- グリッド座標
 					blockInstance = getBlockAt(blockPos),
-					normal = faceNormal
+					normal = faceNormal -- 奥側の面の法線
 				},
 				placementPosition = blockPos + (faceNormal * 0.1) -- 面の少し外側
 			}
@@ -29050,17 +29081,21 @@ local function placeGumdropOnFace(blockPos, faceNormal)
 	end
 	
 	-- 一時的にblockTypeをgumdropに変更
-	local originalType = bedwars.BlockPlacer.blockType
-	bedwars.BlockPlacer.blockType = GUMDROP_NAME
+	local originalType = placer.blockType
+	placer.blockType = GUMDROP_NAME
 	
 	-- 設置実行
 	local ok, result = pcall(function()
-		return bedwars.BlockPlacer:placeBlock(blockPos / GRID_SIZE)
+		return placer:placeBlock(blockPos / GRID_SIZE)
 	end)
 	
 	-- 復元
-	bedwars.BlockPlacer.blockType = originalType
+	placer.blockType = originalType
 	selector.getMouseInfo = oldGetMouseInfo
+	
+	if not ok then
+		notif("PlaceGumdrop", "placeBlock failed: " .. tostring(result), 2, "warning")
+	end
 	
 	return ok and result
 end
@@ -29111,8 +29146,8 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			else
 				groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
 			end
-			-- 地面から2マス上
-			groundY = groundY + (GRID_SIZE * 2)
+			-- 地面から1マス上
+			groundY = groundY + GRID_SIZE
 
 			-- 2. 前方の位置を計算する
 			local lookVector = root.CFrame.LookVector
@@ -29155,6 +29190,7 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 				
 				if not success then
 					-- 失敗した場合のフォールバック：従来の方法（隣接マスに設置）
+					notif("PlaceGumdrop", "Face placement failed, using fallback", 2, "warning")
 					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
 					if not getBlockAt(gumdropPos) then
 						pcall(function()
