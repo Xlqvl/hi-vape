@@ -29002,7 +29002,6 @@ local DelaySlider
 -- 定数
 local GRID_SIZE = 3
 local GUMDROP_NAME = "gumdrop_bounce_pad"
-local HEIGHT_OFFSET = GRID_SIZE * 1 -- 地面から1マス上（前回から-1マス）
 
 -- ユーティリティ関数: XとZをグリッド単位に丸める
 local function roundToGridXZ(pos)
@@ -29019,6 +29018,51 @@ local function getBlockAt(pos)
 	local store2 = bedwars.BlockController:getStore()
 	if not store2 then return nil end
 	return store2:getBlockAt(roundToGridXZ(pos))
+end
+
+-- Gumdropを特定のブロックの特定の面に設置する専用関数
+local function placeGumdropOnFace(blockPos, faceNormal)
+	if not bedwars or not bedwars.BlockPlacer then return false end
+	
+	-- BlockPlacerの内部セレクターを取得
+	local selector = bedwars.BlockPlacer.clientManager and bedwars.BlockPlacer.clientManager:getBlockSelector()
+	if not selector then return false end
+	
+	-- 元のgetMouseInfoを保存
+	local oldGetMouseInfo = selector.getMouseInfo
+	
+	-- getMouseInfoを偽装して、指定したブロックの指定した面にカーソルがあるように見せかける
+	selector.getMouseInfo = function(self, mode, args)
+		args = args or {}
+		-- mode 0 = 設置, mode 1 = 破壊
+		if mode == 0 then
+			-- 指定したブロック位置と面を返す
+			return {
+				target = {
+					blockPosition = blockPos / GRID_SIZE, -- グリッド座標に変換
+					blockInstance = getBlockAt(blockPos),
+					normal = faceNormal
+				},
+				placementPosition = blockPos + (faceNormal * 0.1) -- 面の少し外側
+			}
+		end
+		return oldGetMouseInfo(self, mode, args)
+	end
+	
+	-- 一時的にblockTypeをgumdropに変更
+	local originalType = bedwars.BlockPlacer.blockType
+	bedwars.BlockPlacer.blockType = GUMDROP_NAME
+	
+	-- 設置実行
+	local ok, result = pcall(function()
+		return bedwars.BlockPlacer:placeBlock(blockPos / GRID_SIZE)
+	end)
+	
+	-- 復元
+	bedwars.BlockPlacer.blockType = originalType
+	selector.getMouseInfo = oldGetMouseInfo
+	
+	return ok and result
 end
 
 PlaceGumdrop = vape.Categories.Kits:CreateModule({
@@ -29067,8 +29111,8 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			else
 				groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
 			end
-			-- 地面から1マス上
-			groundY = groundY + HEIGHT_OFFSET
+			-- 地面から2マス上
+			groundY = groundY + (GRID_SIZE * 2)
 
 			-- 2. 前方の位置を計算する
 			local lookVector = root.CFrame.LookVector
@@ -29098,20 +29142,30 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 			end)
 
 			if placedWool then
+				-- サーバー反映を待つ
 				task.wait(DelaySlider.Value)
 
-				-- 4. Gumdropを設置（羊毛ブロックの奥側・同じ高さ）
-				local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
-
-				if not getBlockAt(gumdropPos) then
-					pcall(function()
-						bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
-					end)
+				-- 4. Gumdropを羊毛ブロックの「奥側の面」に直接設置
+				-- flatLook はプレイヤーから見た「前方」ベクトル
+				-- 羊毛ブロックの「奥側」＝ プレイヤーから見て反対側 ＝ flatLook の方向
+				local faceNormal = flatLook
+				
+				-- gumdropは「ブロックが存在する位置」に対して「面」を指定して設置する
+				local success = placeGumdropOnFace(gridPos, faceNormal)
+				
+				if not success then
+					-- 失敗した場合のフォールバック：従来の方法（隣接マスに設置）
+					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
+					if not getBlockAt(gumdropPos) then
+						pcall(function()
+							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
+						end)
+					end
 				end
 			end
 		end)
 	end,
-	Tooltip = "One-shot: places a wool block + gumdrop 1 block above the ground in front of you"
+	Tooltip = "One-shot: places a wool block and attaches a gumdrop to its far side"
 })
 
 RangeSlider = PlaceGumdrop:CreateSlider({
