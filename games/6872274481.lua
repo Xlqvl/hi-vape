@@ -28994,5 +28994,138 @@ run(function()
 		Tooltip = 'sets DFIntS2PhysicsSenderRate to 38000'
 	})
 end)
+run(function()
+local PlaceGumdrop
+local RangeSlider
+local DelaySlider
 
+-- 定数
+local GRID_SIZE = 3
+local GUMDROP_NAME = "gumdrop_bounce_pad"
+
+-- ユーティリティ関数: XとZをグリッド単位に丸める
+local function roundToGridXZ(pos)
+	return Vector3.new(
+		math.round(pos.X / GRID_SIZE) * GRID_SIZE,
+		pos.Y, 
+		math.round(pos.Z / GRID_SIZE) * GRID_SIZE
+	)
+end
+
+-- ユーティリティ関数: その位置にブロックがあるか確認
+local function getBlockAt(pos)
+	if not bedwars or not bedwars.BlockController then return nil end
+	local store = bedwars.BlockController:getStore()
+	if not store then return nil end
+	return store:getBlockAt(roundToGridXZ(pos))
+end
+
+PlaceGumdrop = vape.Categories.Kits:CreateModule({
+	Name = "PlaceGumdrop",
+	Function = function(callback)
+		if callback then
+			task.spawn(function()
+				if not entitylib.isAlive or not lplr.Character then return end
+				local root = entitylib.character.RootPart
+				if not root then return end
+				
+				local hand = store.hand
+				local canBuild = false
+				local woolType = "wool_white"
+				if hand and hand.tool then
+					local meta = bedwars.ItemMeta[hand.tool.Name]
+					if meta and meta.block then
+						canBuild = true
+						woolType = hand.tool.Name
+					elseif hand.toolType == "block" then
+						canBuild = true
+					end
+				end
+
+				if not canBuild then
+					notif("PlaceGumdrop", "Hold a block first!", 3, "warning")
+					return
+				end
+
+				-- 1. 足元の地面の高さを検出する
+				local rayParams = RaycastParams.new()
+				rayParams.FilterType = Enum.RaycastFilterType.Exclude
+				rayParams.FilterDescendantsInstances = {lplr.Character}
+				
+				local feetPos = root.Position - Vector3.new(0, entitylib.character.HipHeight + 1, 0)
+				local rayResult = workspace:Raycast(feetPos, Vector3.new(0, -10, 0), rayParams)
+				
+				local groundY = feetPos.Y
+				if rayResult then
+					-- 地面の高さを取得し、グリッドに合わせる
+					groundY = math.round(rayResult.Position.Y / GRID_SIZE) * GRID_SIZE
+					-- 【修正】計算された位置から1ブロック分（3スタッド）下げる
+					groundY = groundY - GRID_SIZE
+				else
+					groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
+					groundY = groundY - GRID_SIZE
+				end
+
+				-- 2. 前方の位置を計算する
+				local lookVector = root.CFrame.LookVector
+				local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
+				
+				local targetPos = Vector3.new(
+					root.Position.X + flatLook.X * RangeSlider.Value,
+					groundY,
+					root.Position.Z + flatLook.Z * RangeSlider.Value
+				)
+				
+				local gridPos = roundToGridXZ(targetPos)
+				
+				-- その位置に既にブロックがある場合は、さらに1マス上にずらす（安全策）
+				if getBlockAt(gridPos) then
+					gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
+				end
+				
+				-- 3. 羊毛ブロックを設置
+				local placedWool = false
+				pcall(function()
+					bedwars.placeBlock(gridPos, woolType, false)
+					placedWool = true
+				end)
+				
+				if placedWool then
+					task.wait(DelaySlider.Value)
+					
+					-- 4. Gumdropを設置（羊毛ブロックの奥側）
+					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
+					
+					if not getBlockAt(gumdropPos) then
+						pcall(function()
+							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
+						end)
+					end
+				end
+			end)
+		end
+	end,
+	Tooltip = "Places a wool block and gumdrop at your feet level when toggled on"
+})
+
+RangeSlider = PlaceGumdrop:CreateSlider({
+	Name = "Place Distance",
+	Min = 3,
+	Max = 12,
+	Default = 3,
+	Suffix = " studs",
+	Tooltip = "How far in front of you the block is placed"
+})
+
+DelaySlider = PlaceGumdrop:CreateSlider({
+	Name = "Gumdrop Delay",
+	Min = 0.05,
+	Max = 0.5,
+	Default = 0.1,
+	Decimal = 100,
+	Suffix = " sec",
+	Tooltip = "Wait time between placing wool and gumdrop"
+})
+
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
