@@ -29140,5 +29140,60 @@ PlaceGumdrop = vape.Categories.Kits:CreateModule({
 				root.Position.Z + flatLook.Z * RangeSlider.Value
 			)
 
+			local gridPos = roundToGridXZ(targetPos)
 
+			-- その位置に既にブロックがある場合は、さらに1マス上にずらす
+			if getBlockAt(gridPos) then
+				gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
+			end
+
+			-- 3. 羊毛ブロックを設置
+			local placedWool = false
+			pcall(function()
+				bedwars.placeBlock(gridPos, woolType, false)
+				placedWool = true
+			end)
+
+			if placedWool then
+				task.wait(DelaySlider.Value)
+
+				-- 4. Gumdropを羊毛ブロックの「奥側の面」に直接設置
+				local faceNormal = flatLook
+				local success = placeGumdropOnFace(gridPos, faceNormal)
+
+				if not success then
+					-- 失敗時のフォールバック：隣接マスに設置
+					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
+					if not getBlockAt(gumdropPos) then
+						pcall(function()
+							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
+						end)
+					end
+				end
+			end
+		end)
+	end,
+	Tooltip = "One-shot: places a wool block on the ground in front of you and attaches a gumdrop to its far side"
+})
+
+RangeSlider = PlaceGumdrop:CreateSlider({
+	Name = "Place Distance",
+	Min = 3,
+	Max = 12,
+	Default = 3,
+	Suffix = " studs",
+	Tooltip = "How far in front of you the block is placed"
+})
+
+DelaySlider = PlaceGumdrop:CreateSlider({
+	Name = "Gumdrop Delay",
+	Min = 0.05,
+	Max = 0.5,
+	Default = 0.1,
+	Decimal = 100,
+	Suffix = " sec",
+	Tooltip = "Wait time between placing wool and gumdrop"
+})
+
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
