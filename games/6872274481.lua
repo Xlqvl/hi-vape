@@ -28995,192 +28995,145 @@ run(function()
 	})
 end)
 run(function()
+local PlaceGumdrop
+local RangeSlider
+local DelaySlider
 
-local Players = game:GetService('Players')
+-- 定数
+local GRID_SIZE = 3
+local GUMDROP_NAME = "gumdrop_bounce_pad"
 
-local Workspace = game:GetService('Workspace')
-
-local localPlayer = Players.LocalPlayer
-
-
-
-local function getRootAndCamera()
-
-local char = localPlayer and localPlayer.Character
-
-local root = char and char:FindFirstChild('HumanoidRootPart')
-
-local cam = Workspace.CurrentCamera
-
-return char, root, cam
-
+-- ユーティリティ関数: XとZをグリッド単位に丸める (Yは除外)
+local function roundToGridXZ(pos)
+	return Vector3.new(
+		math.round(pos.X / GRID_SIZE) * GRID_SIZE,
+		pos.Y, -- Yは後で地面の高さを代入するため、ここでは仮の値
+		math.round(pos.Z / GRID_SIZE) * GRID_SIZE
+	)
 end
 
-
-
-local function getFlatLook(root: BasePart, cam: Camera?)
-
-if cam then
-
-local v = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-
-if v.Magnitude > 1e-4 then
-
-return v.Unit
-
+-- ユーティリティ関数: その位置にブロックがあるか確認
+local function getBlockAt(pos)
+	if not bedwars or not bedwars.BlockController then return nil end
+	local store = bedwars.BlockController:getStore()
+	if not store then return nil end
+	return store:getBlockAt(roundToGridXZ(pos))
 end
 
-end
+PlaceGumdrop = vape.Categories.Kits:CreateModule({
+	Name = "PlaceGumdrop",
+	Function = function(callback)
+		-- モジュールをオンにした瞬間に1回だけ実行する
+		if callback then
+			task.spawn(function()
+				-- プレイヤーの生存確認
+				if not entitylib.isAlive or not lplr.Character then return end
+				local root = entitylib.character.RootPart
+				if not root then return end
+				
+				-- 手にブロックを持っているか確認
+				local hand = store.hand
+				local canBuild = false
+				local woolType = "wool_white"
+				if hand and hand.tool then
+					local meta = bedwars.ItemMeta[hand.tool.Name]
+					if meta and meta.block then
+						canBuild = true
+						woolType = hand.tool.Name
+					elseif hand.toolType == "block" then
+						canBuild = true
+					end
+				end
 
-local r = Vector3.new(root.CFrame.LookVector.X, 0, root.CFrame.LookVector.Z)
+				if not canBuild then
+					notif("PlaceGumdrop", "Hold a block first!", 3, "warning")
+					return
+				end
 
-return r.Magnitude > 1e-4 and r.Unit or Vector3.new(0, 0, -1)
+				-- 1. 足元の地面の高さを検出する
+				-- プレイヤーの足元から真下にRaycastを飛ばす
+				local rayParams = RaycastParams.new()
+				rayParams.FilterType = Enum.RaycastFilterType.Exclude
+				rayParams.FilterDescendantsInstances = {lplr.Character}
+				
+				local feetPos = root.Position - Vector3.new(0, entitylib.character.HipHeight + 1, 0)
+				local rayResult = workspace:Raycast(feetPos, Vector3.new(0, -10, 0), rayParams)
+				
+				local groundY = feetPos.Y -- デフォルトは足元の高さ
+				if rayResult then
+					-- 地面の高さに合わせる（ブロックの高さ分を考慮して調整する場合もあるが、基本はヒット位置）
+					-- BedWarsのブロックは3スタッド単位なので、ヒット位置をグリッドに合わせる
+					groundY = math.round(rayResult.Position.Y / GRID_SIZE) * GRID_SIZE
+				else
+					-- 地面が見つからない場合（空中など）、現在のY座標をグリッドに丸める
+					groundY = math.round(feetPos.Y / GRID_SIZE) * GRID_SIZE
+				end
 
-end
-
-
-
-local GumdropPlacement = (type(CreateModule) == 'function' and CreateModule({
-
-Name = 'GumdropDirection',
-
-Tooltip = 'Place gumdrop toward look direction / snap to block face',
-
-Function = function(callback)
-
-if not callback then
-
-return
-
-end
-
-end,
-
-})) or AutoPlaceHorizontalGumdrop
-
-
-
-if not GumdropPlacement then
-
-return
-
-end
-
-
-
-local placementMode = 'Block Face Snap'
-
-local stickToBlock = true
-
-local snapDistance = 8
-
-local gridSize = 3
-
-
-
-if GumdropPlacement.CreateDropdown then
-
-GumdropPlacement:CreateDropdown({
-
-Name = 'Direction Mode',
-
-List = { 'Look Direction', 'Block Face Snap' },
-
-Default = 'Block Face Snap',
-
-Function = function(val)
-
-placementMode = val
-
-end,
-
+				-- 2. 前方の位置を計算する
+				local lookVector = root.CFrame.LookVector
+				local flatLook = Vector3.new(lookVector.X, 0, lookVector.Z).Unit
+				
+				-- 足元の地面の高さを維持したまま、前方へ進める
+				local targetPos = Vector3.new(
+					root.Position.X + flatLook.X * RangeSlider.Value,
+					groundY,
+					root.Position.Z + flatLook.Z * RangeSlider.Value
+				)
+				
+				-- XとZをグリッドにスナップ
+				local gridPos = roundToGridXZ(targetPos)
+				
+				-- その位置に既にブロックがある場合は、1マス上にずらす（安全策）
+				if getBlockAt(gridPos) then
+					gridPos = gridPos + Vector3.new(0, GRID_SIZE, 0)
+				end
+				
+				-- 3. 羊毛ブロックを設置
+				local placedWool = false
+				pcall(function()
+					bedwars.placeBlock(gridPos, woolType, false)
+					placedWool = true
+				end)
+				
+				if placedWool then
+					-- サーバー反映を待つ
+					task.wait(DelaySlider.Value)
+					
+					-- 4. Gumdropを設置（羊毛ブロックの奥側）
+					-- 羊毛ブロックと同じ高さで、さらに前方へ3スタッド進んだ位置
+					local gumdropPos = gridPos + Vector3.new(flatLook.X * GRID_SIZE, 0, flatLook.Z * GRID_SIZE)
+					
+					-- Gumdrop用にもブロックがないか確認
+					if not getBlockAt(gumdropPos) then
+						pcall(function()
+							bedwars.placeBlock(gumdropPos, GUMDROP_NAME, false)
+						end)
+					end
+				end
+			end)
+		end
+	end,
+	Tooltip = "Places a wool block and gumdrop at your feet level when toggled on"
 })
 
-end
-
-
-
-if GumdropPlacement.CreateToggle then
-
-GumdropPlacement:CreateToggle({
-
-Name = 'Stick To Block',
-
-Default = true,
-
-Function = function(callback)
-
-stickToBlock = callback
-
-end,
-
+RangeSlider = PlaceGumdrop:CreateSlider({
+	Name = "Place Distance",
+	Min = 3,
+	Max = 12,
+	Default = 3,
+	Suffix = " studs",
+	Tooltip = "How far in front of you the block is placed"
 })
 
-end
+DelaySlider = PlaceGumdrop:CreateSlider({
+	Name = "Gumdrop Delay",
+	Min = 0.05,
+	Max = 0.5,
+	Default = 0.1,
+	Decimal = 100,
+	Suffix = " sec",
+	Tooltip = "Wait time between placing wool and gumdrop"
+})
 
-
-
--- 呼び出し側（リモート/設置関数）から参照できるようグローバルに公開
-
-getgenv().AeroGumdropComputeTarget = function()
-
-local char, root, cam = getRootAndCamera()
-
-if not root then
-
-return nil
-
-end
-
-
-
-local lookDir = getFlatLook(root, cam)
-
-local rayParams = RaycastParams.new()
-
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
-
-rayParams.FilterDescendantsInstances = char and { char } or {}
-
-
-
-local hit = Workspace:Raycast(root.Position + Vector3.new(0, 0.5, 0), lookDir * snapDistance, rayParams)
-
-if hit and stickToBlock then
-
-local normal = hit.Normal
-
-local snapped = Vector3.new(
-
-math.round(hit.Position.X / gridSize) * gridSize,
-
-math.round(hit.Position.Y / gridSize) * gridSize,
-
-math.round(hit.Position.Z / gridSize) * gridSize
-
-)
-
-local pos = (placementMode == 'Block Face Snap')
-
-and (snapped + normal * (gridSize * 0.6))
-
-or (hit.Position + normal * (gridSize * 0.45))
-
-local cf = CFrame.lookAt(pos, pos + normal)
-
-return pos, cf, hit.Instance, normal
-
-end
-
-
-
-local fallbackPos = root.Position + lookDir * (gridSize * 1.2)
-
-local fallbackCF = CFrame.lookAt(fallbackPos, fallbackPos + lookDir)
-
-return fallbackPos, fallbackCF, nil, lookDir
-
-end
-
-end) 
+end)
 print("hi bye sorry skibidi toilet lOOOOOOOOOOOOOOOOL")
